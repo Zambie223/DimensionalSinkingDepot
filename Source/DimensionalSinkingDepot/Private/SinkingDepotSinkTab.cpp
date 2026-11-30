@@ -19,6 +19,8 @@
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "FGPlayerController.h"
+#include "Fonts/FontMeasure.h"
+#include "Rendering/SlateRenderer.h"
 #include "FGResourceSinkSubsystem.h"
 #include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
@@ -133,6 +135,53 @@ namespace
 		return Object ? FindFProperty<FBoolProperty>(Object->GetClass(), Name) : nullptr;
 	}
 
+	/** What a tab button needs besides its title text: the icon and the padding around it (a 220 button clips at ~160). */
+	constexpr double TabTextPadding = 64.0;
+	/** Two buttons this wide still fit the uploader window next to the close button and the gamepad bumper hints. */
+	constexpr double MaxTabWidth = 340.0;
+
+	/**
+	 * The frame lays its tab buttons out at a fixed mButtonSize (220 wide), which cut both of our titles off
+	 * ("Dimensional Sinking I", "FICSIT AWESOME Sinl"). With our tab: as wide as the longest title needs (measured, so the
+	 * game's localised AWESOME Sink title fits too), capped at MaxTabWidth; without it: the frame's own size again, for a
+	 * cached window reused by a vanilla uploader. Run after InitTabs, which makes the buttons whose titles are measured.
+	 * Returns true if the size changed, so the buttons need making again.
+	 */
+	bool FitTabButtons(UUserWidget* Window, UUserWidget* Container, const bool bWanted)
+	{
+		FStructProperty* SizeProperty = Container ? FindFProperty<FStructProperty>(Container->GetClass(), TEXT("mButtonSize")) : nullptr;
+		if (!SizeProperty || SizeProperty->Struct != TBaseStructure<FVector2D>::Get())
+		{
+			return false;
+		}
+		FVector2D& Size = *SizeProperty->ContainerPtrToValuePtr<FVector2D>(Container);
+		// The size as designed (220 in 1.2.5.1, on the class default and on the uploader's instance alike).
+		double Width = SizeProperty->ContainerPtrToValuePtr<FVector2D>(Container->GetArchetype())->X;
+		if (bWanted && FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+		{
+			const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+			for (UWidget* Button : TabButtons(Window))
+			{
+				const FTextProperty* TitleText = Button ? FindFProperty<FTextProperty>(Button->GetClass(), TEXT("mTitle")) : nullptr;
+				const FObjectPropertyBase* TitleObject = Button ? FindFProperty<FObjectPropertyBase>(Button->GetClass(), TEXT("mTitleObject")) : nullptr;
+				const UTextBlock* Block = TitleObject ? Cast<UTextBlock>(TitleObject->GetObjectPropertyValue_InContainer(Button)) : nullptr;
+				if (TitleText && Block)
+				{
+					const FText Title = TitleText->GetPropertyValue_InContainer(Button);
+					Width = FMath::Max(Width, Measure->Measure(Title, Block->GetFont()).X + TabTextPadding);
+				}
+			}
+			Width = FMath::Min(Width, MaxTabWidth);
+		}
+		if (FMath::IsNearlyEqual(Size.X, Width, 0.5))
+		{
+			return false;
+		}
+		UE_LOG(LogSinkingDepot, Verbose, TEXT("AWESOME Sink tab: tab buttons %.0f wide (were %.0f)"), Width, Size.X);
+		Size.X = Width;
+		return true;
+	}
+
 	/**
 	 * The window frame's mTabs: one {icon, title} entry per tab button. Grows it to two entries (ours second) or shrinks it
 	 * back to one, then has the frame rebuild its buttons. The entry fields have generated names (Texture_4_..., Text_5_...),
@@ -195,7 +244,12 @@ namespace
 		}
 		WindowFlag->SetPropertyValue_InContainer(Window, bWanted);
 		ContainerFlag->SetPropertyValue_InContainer(Container, bWanted);
-		return Reflection::Call(Window, TEXT("InitTabs"));
+		if (!Reflection::Call(Window, TEXT("InitTabs")))
+		{
+			return false;
+		}
+		// A second pass only when the width changed: the first time a window gets our tab, or a switch between building types.
+		return !FitTabButtons(Window, Container, bWanted) || Reflection::Call(Window, TEXT("InitTabs"));
 	}
 
 	/** Finds our panel if this window was given one before (the game caches interact widgets and reuses them). */

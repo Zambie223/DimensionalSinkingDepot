@@ -180,6 +180,50 @@ namespace
 		return Canvas ? Canvas->GetAllChildren() : TArray<UWidget*>();
 	}
 
+	/**
+	 * Whether every tab button's whole title shows: the title text's own width against the width its auto-scrolling box
+	 * was given (0.3.0 clipped both: "Dimensional Sinking I", "FICSIT AWESOME Sinl"). Detail lists each "needs/has".
+	 */
+	bool TitlesFit(UUserWidget* Window, FString& OutDetail)
+	{
+		bool bFit = true;
+		int32 Measured = 0;
+		for (UWidget* Button : TabButtons(Window))
+		{
+			const FObjectPropertyBase* TitleProperty = Button ? FindFProperty<FObjectPropertyBase>(Button->GetClass(), TEXT("mTitleObject")) : nullptr;
+			const FObjectPropertyBase* BoxProperty = Button ? FindFProperty<FObjectPropertyBase>(Button->GetClass(), TEXT("Widget_AutoScrollingContainer")) : nullptr;
+			const UTextBlock* Title = TitleProperty ? Cast<UTextBlock>(TitleProperty->GetObjectPropertyValue_InContainer(Button)) : nullptr;
+			const UWidget* Box = BoxProperty ? Cast<UWidget>(BoxProperty->GetObjectPropertyValue_InContainer(Button)) : nullptr;
+			if (!Title || !Box)
+			{
+				OutDetail += TEXT("[no title or box] ");
+				bFit = false;
+				continue;
+			}
+			// The box must also end inside the button, or a box that just grows with its text would always "fit".
+			const float Needs = Title->GetDesiredSize().X;
+			const float Has = Box->GetCachedGeometry().GetLocalSize().X;
+			const float BoxRight = Box->GetCachedGeometry().GetLayoutBoundingRect().Right;
+			const float ButtonRight = Button->GetCachedGeometry().GetLayoutBoundingRect().Right;
+			OutDetail += FString::Printf(TEXT("'%s' %.0f/%.0f (box ends %.0f, button %.0f); "), *Title->GetText().ToString(), Needs, Has, BoxRight, ButtonRight);
+			bFit &= Needs > 1.0f && Needs <= Has + 1.0f && BoxRight <= ButtonRight + 1.0f;
+			++Measured;
+		}
+		return bFit && Measured == 2;
+	}
+
+	/** The tab container's mButtonSize width, and the one it was designed with. */
+	FVector2D ButtonWidths(UUserWidget* Window)
+	{
+		UUserWidget* Container = TabsContainerOf(Window);
+		const FStructProperty* Size = Container ? FindFProperty<FStructProperty>(Container->GetClass(), TEXT("mButtonSize")) : nullptr;
+		if (!Size || Size->Struct != TBaseStructure<FVector2D>::Get())
+		{
+			return FVector2D(-1.0, -1.0);
+		}
+		return FVector2D(Size->ContainerPtrToValuePtr<FVector2D>(Container)->X, Size->ContainerPtrToValuePtr<FVector2D>(Container->GetArchetype())->X);
+	}
+
 	/** How many tab buttons a player could click: visible, with a size, and not on top of each other. */
 	int32 UsableTabButtons(UUserWidget* Window)
 	{
@@ -419,6 +463,9 @@ namespace
 		{
 			UUserWidget* Window = WindowOf(OpenWidgetFor(W, GOurs.Get()));
 			Check(TEXT("5 reopened Sinking Depot has two tabs again"), TabCount(Window) == 2, FString::Printf(TEXT("tabs %d"), TabCount(Window)));
+			FString Titles;
+			const bool bTitlesFit = TitlesFit(Window, Titles);
+			Check(TEXT("5 reopened: both tab titles show in full"), bTitlesFit, FString::Printf(TEXT("%sbuttons %.0f wide"), *Titles, ButtonWidths(Window).X));
 			Shot(TEXT("5_reopen"));
 			Then(W, 2.0f, [](UWorld* W2) { Close(W2, GOurs.Get()); Then(W2, 2.0f, [](UWorld* W3) { Finish(W3); }); });
 		});
@@ -436,6 +483,9 @@ namespace
 				USinkingDepotSinkPanel* Panel = PanelOf(Window);
 				Check(TEXT("4 vanilla uploader panel has one tab"), Window && TabCount(Window) == 1, FString::Printf(TEXT("window %d, tabs %d, reused panel with our overlay %d"), Window != nullptr, TabCount(Window), Panel != nullptr));
 				Check(TEXT("4 vanilla uploader shows its own content"), Shown(VanillaContentOf(Window)) && !Shown(Panel), FString::Printf(TEXT("vanilla shown %d, sink panel shown %d"), Shown(VanillaContentOf(Window)), Shown(Panel)));
+				const FVector2D Widths = ButtonWidths(Window);
+				Check(TEXT("4 vanilla uploader's tab buttons are back to the frame's size"), Widths.X > 0.0 && FMath::IsNearlyEqual(Widths.X, Widths.Y, 0.5),
+					FString::Printf(TEXT("%.0f, designed %.0f"), Widths.X, Widths.Y));
 				Shot(TEXT("4_vanilla"));
 				Then(W2, 2.0f, [](UWorld* W3) { Close(W3, GVanilla.Get()); Then(W3, 2.0f, Step5ReopenOurs); });
 			});
@@ -568,6 +618,9 @@ namespace
 			Check(TEXT("1 Sinking Depot panel opens"), Widget != nullptr, GetNameSafe(Widget));
 			Check(TEXT("1 window has two tabs"), TabCount(Window) == 2, FString::Printf(TEXT("tabs %d"), TabCount(Window)));
 			Check(TEXT("1 two tab buttons a player can click"), UsableTabButtons(Window) == 2, FString::Printf(TEXT("usable %d of %d"), UsableTabButtons(Window), TabButtons(Window).Num()));
+			FString Titles;
+			const bool bTitlesFit = TitlesFit(Window, Titles);
+			Check(TEXT("1 both tab titles show in full"), bTitlesFit, FString::Printf(TEXT("%sbuttons %.0f wide"), *Titles, ButtonWidths(Window).X));
 			Check(TEXT("1 starts on the uploader tab"), Panel && !Shown(Panel) && Shown(VanillaContentOf(Window)), FString::Printf(TEXT("panel %d, panel shown %d, vanilla shown %d"), Panel != nullptr, Shown(Panel), Shown(VanillaContentOf(Window))));
 			Shot(TEXT("1_open"));
 			if (!Panel)
