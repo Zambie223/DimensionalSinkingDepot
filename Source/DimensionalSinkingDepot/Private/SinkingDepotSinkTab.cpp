@@ -135,8 +135,11 @@ namespace
 		return Object ? FindFProperty<FBoolProperty>(Object->GetClass(), Name) : nullptr;
 	}
 
-	/** What a tab button needs besides its title text: the icon and the padding around it (a 220 button clips at ~160). */
-	constexpr double TabTextPadding = 64.0;
+	/**
+	 * What a tab button needs besides its measured title: the icon and padding (a 272 button gives its title 218), the ~7 the
+	 * text block's desired width adds over the font measure (215 vs 208 for "Dimensional Sinking Depot"), and ~15 to spare.
+	 */
+	constexpr double TabTextPadding = 76.0;
 	/** Two buttons this wide still fit the uploader window next to the close button and the gamepad bumper hints. */
 	constexpr double MaxTabWidth = 340.0;
 
