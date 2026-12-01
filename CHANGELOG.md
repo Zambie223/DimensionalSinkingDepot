@@ -2,6 +2,11 @@
 
 Changes made after the first public release are listed here.
 
+## 0.3.1
+
+### Fixed
+- The tab names in the Dimensional Sinking Depot's window are no longer cut off ("Dimensional Sinking I...", "FICSIT AWESOME Sin..."). The tab buttons are now as wide as their names.
+
 ## 0.3.0
 
 ### Added

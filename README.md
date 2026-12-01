@@ -124,6 +124,10 @@ to it.
 
 ## Status
 
+Version 0.3.1 fixes the tab names in the building's window, which 0.3.0 cut off. On Satisfactory 1.2.5.1 it passed the
+automated in-game check listed for 0.3.0, which now also checks that both tab names fit their buttons, and loading a save
+made with 0.2.0.
+
 Version 0.3.0 adds the AWESOME Sink tab. On Satisfactory 1.2.5.1 it passed:
 - an automated in-game check: switching tabs with the mouse and with the gamepad bumpers, both point bars, printing every coupon, a nearly full inventory (part printed, the rest kept), a full one (nothing printed, nothing lost), and normal uploaders left without the tab
 - a hosted game and a Windows and a Linux dedicated server, each with a joined player who prints from the tab: refused 60 m away, every coupon 15 m away, and counted once
