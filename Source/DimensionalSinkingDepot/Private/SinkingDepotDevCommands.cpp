@@ -80,6 +80,7 @@
 #include "FGBlueprintSubsystem.h"
 #include "FGFactoryBlueprintTypes.h"
 #include "FGPlayerController.h"
+#include "FGTutorialIntroManager.h"
 #include "FGSaveSession.h"
 #include "FGSaveSystem.h"
 #include "GameFramework/PlayerStart.h"
@@ -1256,6 +1257,23 @@ namespace
 	 * the ground 12 m out), the same path as a player's clicks, then watches the building for 20 s: state changes are
 	 * logged every 0.1 s and screenshots are taken from a fixed camera. Then OnDone.
 	 */
+	/** Dev diagnostics: what CanEquipBuildGun depends on (the controller's combined input gate and tutorial mode). */
+	void LogBuildGunGate(UWorld* World, const FString& Label, const TCHAR* When)
+	{
+		APlayerController* Controller = nullptr;
+		AFGCharacterPlayer* Player = LocalPlayer(World, Controller);
+		AFGPlayerController* FGController = Cast<AFGPlayerController>(Controller);
+		if (!Player || !FGController)
+		{
+			UE_LOG(LogSinkingDepot, Log, TEXT("[dev] BeltCheck %s %s: no player or FG controller"), *Label, When);
+			return;
+		}
+		FGController->UpdateDisabledInputGate();
+		const FDisabledInputGate Gate = FGController->GetDisabledInputGate();
+		UE_LOG(LogSinkingDepot, Log, TEXT("[dev] BeltCheck %s %s: gate buildgun %d dismantle %d hotbar %d, tutorial mode %d, can equip %d, equipped %d"),
+			*Label, When, Gate.mBuildGun, Gate.mDismantle, Gate.mHotbar, FGController->IsInTutorialMode(), Player->CanEquipBuildGun(), Player->IsBuildGunEquipped());
+	}
+
 	void BuildBeltInto(UWorld* World, AFGBuildable* Target, const FString& Label, TFunction<void()> OnDone, const bool bFeed = false, UClass* FeedItem = nullptr)
 	{
 		APlayerController* Controller = nullptr;
@@ -1330,9 +1348,23 @@ namespace
 			}
 		}
 
+		// A fresh session can still be in onboarding ("Build the HUB"), where the controller's input gate disables the
+		// build gun (CanEquipBuildGun reads mBuildGun / mDismantle / mHotbar from it; found 0.3.3 fixcheck: "gun equipped
+		// 0"). Finish onboarding like the game's own skip does, then recalculate the gate. Logged either way.
+		if (AFGTutorialIntroManager* Tutorial = AFGTutorialIntroManager::Get(World))
+		{
+			const bool bWasDone = Tutorial->GetIsTutorialCompleted();
+			if (!bWasDone)
+			{
+				Tutorial->SkipOnboarding();
+			}
+			UE_LOG(LogSinkingDepot, Log, TEXT("[dev] BeltCheck %s: onboarding completed before %d, after %d (intro done %d)"),
+				*Label, bWasDone, Tutorial->GetIsTutorialCompleted(), Tutorial->GetIsIntroSequenceDone());
+		}
+		LogBuildGunGate(World, Label, TEXT("before equip"));
 		const TWeakObjectPtr<AFGBuildable> WeakTarget(Target);
 		const TWeakObjectPtr<UFGFactoryConnectionComponent> WeakInput(Input);
-		After(World, 1.5f, [Recipe](UWorld* W)
+		After(World, 1.5f, [Recipe, Label](UWorld* W)
 		{
 			APlayerController* C = nullptr;
 			if (AFGCharacterPlayer* P = LocalPlayer(W, C); P && P->GetBuildGun())
@@ -1341,13 +1373,14 @@ namespace
 				{
 					P->ToggleBuildGun();
 				}
-				After(W, 1.0f, [Recipe](UWorld* W2)
+				After(W, 1.0f, [Recipe, Label](UWorld* W2)
 				{
 					APlayerController* C2 = nullptr;
 					if (AFGCharacterPlayer* P2 = LocalPlayer(W2, C2); P2 && P2->GetBuildGun())
 					{
 						P2->GetBuildGun()->GotoBuildState(Recipe);
 					}
+					LogBuildGunGate(W2, Label, TEXT("after equip"));
 				});
 			}
 		});
