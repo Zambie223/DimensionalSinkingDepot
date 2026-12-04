@@ -2291,6 +2291,14 @@ namespace
 		if (!Schematics->IsSchematicPurchased(Subsystem->GetDepotResearch()))
 		{
 			Schematics->GiveAccessToSchematic(Subsystem->GetDepotResearch(), nullptr, ESchematicUnlockFlags::BlockTelemetry);
+			// A Sinking Depot in the save, so the reload also proves the PostLoadGame hook ("[dev] PostLoadGame: ...").
+			APlayerController* Controller = nullptr;
+			if (AFGCharacterPlayer* Player = LocalPlayer(World, Controller))
+			{
+				const FRotator View(0.0f, Controller->GetControlRotation().Yaw, 0.0f);
+				AFGBuildable* Depot = SpawnOnGround(World, LoadClass<AFGBuildable>(nullptr, BuildClassPath), Player->GetActorLocation() + View.Vector() * 2500.0f, View.Yaw + 180.0f);
+				UE_LOG(LogSinkingDepot, Log, TEXT("[dev] HideCheck: spawned %s for the save"), *GetNameSafe(Depot));
+			}
 			After(World, 3.0f, [](UWorld* W)
 			{
 				FString Message;
