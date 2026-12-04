@@ -2,6 +2,11 @@
 
 Changes made after the first public release are listed here.
 
+## 0.3.2
+
+### Fixed
+- Loading a save no longer reads the wrong memory for every Dimensional Depot Uploader in it (present since 0.1.0). No crash from it is known, but it could have caused one. Because of it, the mod could also fail to recognise Dimensional Sinking Depots coming from the save, so one painted with the FICSIT default swatch could go back to the mod's white and orange after loading.
+
 ## 0.3.1
 
 ### Fixed

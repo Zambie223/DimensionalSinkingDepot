@@ -124,6 +124,10 @@ to it.
 
 ## Status
 
+Version 0.3.2 fixes a bug in how the mod handled Dimensional Depot Uploaders coming out of a save (see
+[CHANGELOG.md](CHANGELOG.md)). On Satisfactory 1.2.5.1 it passed loading a save made with 0.2.0, with every Sinking
+Depot in it recognised as loaded from the save.
+
 Version 0.3.1 fixes the tab names in the building's window, which 0.3.0 cut off. On Satisfactory 1.2.5.1 it passed the
 automated in-game check listed for 0.3.0, which now also checks that both tab names fit their buttons, and loading a save
 made with 0.2.0.

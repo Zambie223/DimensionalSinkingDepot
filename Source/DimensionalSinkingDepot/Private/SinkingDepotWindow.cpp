@@ -167,13 +167,27 @@ namespace SinkingDepot::Window
 	{
 #if !WITH_EDITOR
 		// Buildings coming out of a save get PostLoadGame (before their BeginPlay); mark them so the default paint skips them.
+		// PostLoadGame_Implementation is declared by IFGSaveInterface, a secondary base, so MSVC compiles the override to
+		// take 'this' as the IFGSaveInterface subobject and SML passes that pointer through unchanged (its log shows
+		// "This adjustment: 0x2b8" for this hook). The handler's parameter is typed as the container but holds the
+		// interface pointer: reinterpret it as the interface (no adjustment), then static_cast down (subtracts the offset).
+		// Typing the lambda parameter as IFGSaveInterface* would not work: the implicit upcast would add the offset again.
+		// Using the parameter as the container directly reads and writes 0x2b8 bytes off (0.1.0-0.3.1).
 		SUBSCRIBE_METHOD_VIRTUAL_AFTER(AFGCentralStorageContainer::PostLoadGame_Implementation, GetMutableDefault<AFGCentralStorageContainer>(),
-			[](AFGCentralStorageContainer* Self, int32 SaveVersion, int32 GameVersion)
+			[](AFGCentralStorageContainer* RawSelf, int32 SaveVersion, int32 GameVersion)
 			{
+				IFGSaveInterface* SaveSelf = reinterpret_cast<IFGSaveInterface*>(RawSelf);
+				AFGCentralStorageContainer* Self = static_cast<AFGCentralStorageContainer*>(SaveSelf);
 				if (SinkingDepot::IsSinkingDepot(Self))
 				{
 					Self->Tags.AddUnique(LoadedFromSaveTag);
 				}
+#if SINKINGDEPOT_DEV_COMMANDS
+				// Proof line for the dev checks: offset should match SML's "This adjustment", the class should be real.
+				UE_LOG(LogSinkingDepot, Log, TEXT("[dev] PostLoadGame: hook this %p, container %p (offset 0x%llx), %s, loaded-from-save tag %d"),
+					SaveSelf, Self, static_cast<unsigned long long>(reinterpret_cast<const uint8*>(SaveSelf) - reinterpret_cast<const uint8*>(Self)),
+					*Self->GetClass()->GetName(), Self->Tags.Contains(LoadedFromSaveTag) ? 1 : 0);
+#endif
 			});
 		SUBSCRIBE_METHOD_VIRTUAL_AFTER(AFGBuildableFactory::OnBuildEffectFinished, GetMutableDefault<AFGCentralStorageContainer>(),
 			[](AFGBuildableFactory* Self) { OnBuildingReady(Self); });
