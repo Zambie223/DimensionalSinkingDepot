@@ -60,6 +60,7 @@ MENU_PRIORITY = 3.5
 SML_PROPS = "/SML/Interface/UI/Menu/Mods/ConfigProperties"
 CONFIG_KEY = "SinkWhenUploaderCantKeepUp"  # must match SinkingDepotConstants.h
 POWER_KEY = "RequirePower"  # must match SinkingDepotConstants.h
+VANILLA_KEY = "VanillaUploadersSink"  # must match SinkingDepotConstants.h
 
 
 def fail(message):
@@ -470,6 +471,11 @@ def make_config():
             "On: a Dimensional Sinking Depot only sinks while it has power, and draws what an AWESOME Sink draws (30 MW) while sinking. "
             "Without power it still uploads, like a normal uploader, and the overflow backs up.\n"
             "Connect power to the connector at its back corner.\n" + host_note)),
+        (VANILLA_KEY, "Normal Dimensional Depot Uploaders sink overflow too", False, (
+            "On: normal Dimensional Depot Uploaders also sink their overflow into the AWESOME Sink, by the same rules as a "
+            "Dimensional Sinking Depot (including the first setting), but never need power. They keep their normal look, "
+            "window and cost.\n"
+            "Off: normal uploaders behave like vanilla.\n" + host_note)),
     ]
     section_properties = {}
     for key, display_name, default, tooltip in specs:

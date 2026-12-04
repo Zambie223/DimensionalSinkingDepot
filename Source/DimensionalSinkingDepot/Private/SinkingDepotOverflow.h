@@ -13,6 +13,9 @@ namespace SinkingDepot
 {
 	/** True for our buildable (exact class, checked by name and package so it is cheap and needs no loaded-class lookup). */
 	bool IsSinkingDepot(const AActor* Actor);
+
+	/** True for the vanilla Dimensional Depot Uploader (exact class; subclasses from other mods are not included). */
+	bool IsVanillaUploader(const AActor* Actor);
 }
 
 namespace SinkingDepot::Overflow
@@ -27,6 +30,8 @@ namespace SinkingDepot::Overflow
 		std::atomic<AFGResourceSinkSubsystem*> Sink{nullptr};
 		std::atomic<bool> bSinkWhenUploaderCantKeepUp{true};
 		std::atomic<bool> bRequirePower{false};
+		/** Normal uploaders sink overflow too, by the same rules, never needing power. */
+		std::atomic<bool> bVanillaUploadersSink{false};
 		/** MW drawn while sinking when power is required (the AWESOME Sink's own value, read at startup). */
 		std::atomic<float> PowerMW{30.0f};
 

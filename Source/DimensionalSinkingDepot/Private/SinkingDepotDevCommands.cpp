@@ -1756,6 +1756,8 @@ namespace
 	 *    nothing. Off again: it sinks.
 	 * 4. Uploader can't keep up, from the belt: B's buffer is filled with Mercer Spheres (the depot is full of them and
 	 *    the sink refuses them, so they stay), and a fed belt brings Iron Rods, which must be sunk with none lost.
+	 * 5. VanillaUploadersSink (in memory): off, V keeps Iron Plate the depot is full of; on (with RequirePower on), V sinks
+	 *    them without power and gets no grinder state.
 	 */
 	struct FRegression
 	{
@@ -1820,6 +1822,70 @@ namespace
 		After(World, 1.0f, [](UWorld*) { FScreenshotRequest::RequestScreenshot(TEXT("SinkingDepotShowcase_regression_done.png"), false, false); });
 	}
 
+	/**
+	 * Step 5 (0.3.4): the VanillaUploadersSink setting, in memory only (restored afterwards). The depot is full of Iron
+	 * Plate (step 2). Off: the vanilla uploader V keeps 20 plates like vanilla. On, with RequirePower also on: V sinks
+	 * them anyway (normal uploaders never need power) and gets no grinder state.
+	 */
+	void RegressionVanillaSinks(UWorld* World)
+	{
+		AFGCentralStorageContainer* V = nullptr;
+		for (TActorIterator<AFGCentralStorageContainer> It(World); It; ++It)
+		{
+			if (SinkingDepot::IsVanillaUploader(*It))
+			{
+				V = *It;
+				break;
+			}
+		}
+		AFGCentralStorageSubsystem* Depot = AFGCentralStorageSubsystem::Get(World);
+		UClass* PlateClass = LoadClass<UFGItemDescriptor>(nullptr, IronPlatePath);
+		if (!V || !Depot || !PlateClass)
+		{
+			GRegression.Check(TEXT("5 setup"), false, TEXT("vanilla uploader, depot or Iron Plate class missing"));
+			RegressionFinish(World);
+			return;
+		}
+		const TSubclassOf<UFGItemDescriptor> Plate(PlateClass);
+		const int32 Space = Depot->GetCentralStorageItemLimit(Plate) - Depot->GetNumItemsFromCentralStorage(Plate);
+		if (Space > 0)
+		{
+			FillDepot(World, Plate, Space);
+		}
+		SinkingDepot::Overflow::FRuntime& R = SinkingDepot::Overflow::Runtime();
+		const bool bOriginalVanilla = R.bVanillaUploadersSink.load();
+		const bool bOriginalPower = R.bRequirePower.load();
+		R.bVanillaUploadersSink.store(false);
+		const TWeakObjectPtr<AFGCentralStorageContainer> WeakV(V);
+		const int32 Added = V->GetStorageInventory()->AddStack(FInventoryStack(20, Plate), true);
+		After(World, 3.0f, [WeakV, Plate, Added, bOriginalVanilla, bOriginalPower](UWorld* W)
+		{
+			AFGCentralStorageContainer* V1 = WeakV.Get();
+			SinkingDepot::Overflow::FRuntime& R1 = SinkingDepot::Overflow::Runtime();
+			const int32 Left1 = V1 ? V1->GetStorageInventory()->GetNumItems(Plate) : -1;
+			GRegression.Check(TEXT("5 setting off: normal uploader keeps"), Added == 20 && Left1 == 20,
+				FString::Printf(TEXT("%d of %d Iron Plate still in V"), Left1, Added));
+			const int64 SunkBefore = R1.SunkDepotFull.load();
+			R1.bRequirePower.store(true);
+			R1.bVanillaUploadersSink.store(true);
+			After(W, 3.0f, [WeakV, Plate, Added, bOriginalVanilla, bOriginalPower, SunkBefore](UWorld* W2)
+			{
+				AFGCentralStorageContainer* V2 = WeakV.Get();
+				SinkingDepot::Overflow::FRuntime& R2 = SinkingDepot::Overflow::Runtime();
+				const int64 Sunk = R2.SunkDepotFull.load() - SunkBefore;
+				const int32 Left2 = V2 ? V2->GetStorageInventory()->GetNumItems(Plate) : -1;
+				const ASinkingDepotSubsystem* S = ASinkingDepotSubsystem::Get(W2);
+				GRegression.Check(TEXT("5 setting on: normal uploader sinks without power"), Sunk == Added && Left2 == 0,
+					FString::Printf(TEXT("sunk %lld of %d, %d left, RequirePower on"), Sunk, Added, Left2));
+				GRegression.Check(TEXT("5 normal uploader gets no grinder state"), S && V2 && !S->IsGrinderActive(V2),
+					FString::Printf(TEXT("active %d"), S && V2 && S->IsGrinderActive(V2)));
+				R2.bVanillaUploadersSink.store(bOriginalVanilla);
+				R2.bRequirePower.store(bOriginalPower);
+				RegressionFinish(W2);
+			});
+		});
+	}
+
 	/** Step 4: belt-side sinking while the uploader can't keep up (the setting must be on, its default). */
 	void RegressionCantKeepUp(UWorld* World, const TWeakObjectPtr<AFGCentralStorageContainer> WeakB)
 	{
@@ -1871,7 +1937,7 @@ namespace
 				GRegression.Check(TEXT("4 belt connected"), Input && Input->IsConnected(), TEXT("belt built into B with the build gun"));
 				GRegression.Check(TEXT("4 sunk off the belt"), Sunk > 0, FString::Printf(TEXT("%lld Iron Rod sunk because the uploader had no room"), Sunk));
 				GRegression.Check(TEXT("4 nothing lost"), Lost == 0, FString::Printf(TEXT("%lld returned or lost after leaving the belt"), Lost));
-				RegressionFinish(W3);
+				RegressionVanillaSinks(W3);
 			}, true, Rod);
 		});
 	}

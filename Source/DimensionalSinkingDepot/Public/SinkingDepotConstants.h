@@ -12,6 +12,9 @@ namespace SinkingDepot
 	inline constexpr const TCHAR* SchematicClassPath = TEXT("/DimensionalSinkingDepot/Schematics/Schematic_SinkingDepot.Schematic_SinkingDepot_C");
 	inline constexpr const TCHAR* BuildPackageName = TEXT("/DimensionalSinkingDepot/Buildable/Build_SinkingDepot");
 	inline constexpr const TCHAR* BuildClassName = TEXT("Build_SinkingDepot_C");
+	/** The vanilla Dimensional Depot Uploader (exact class), for the "normal uploaders sink too" setting. */
+	inline constexpr const TCHAR* VanillaBuildPackageName = TEXT("/Game/FactoryGame/Buildable/Factory/CentralStorage/Build_CentralStorage");
+	inline constexpr const TCHAR* VanillaBuildClassName = TEXT("Build_CentralStorage_C");
 	inline constexpr const TCHAR* BuildClassPath = TEXT("/DimensionalSinkingDepot/Buildable/Build_SinkingDepot.Build_SinkingDepot_C");
 	inline constexpr const TCHAR* RecipeClassPath = TEXT("/DimensionalSinkingDepot/Buildable/Recipe_SinkingDepot.Recipe_SinkingDepot_C");
 
@@ -31,6 +34,10 @@ namespace SinkingDepot
 	/** Off by default: a free sink. On: the building needs power to sink, drawing what an AWESOME Sink draws. */
 	inline constexpr const TCHAR* KeyRequirePower = TEXT("RequirePower");
 	inline constexpr bool DefaultRequirePower = false;
+
+	/** Normal Dimensional Depot Uploaders sink overflow too, like a Sinking Depot that needs no power (user request, 0.3.4). */
+	inline constexpr const TCHAR* KeyVanillaUploadersSink = TEXT("VanillaUploadersSink");
+	inline constexpr bool DefaultVanillaUploadersSink = false;
 
 	/** The AWESOME Sink's power use is read from its own class at runtime; this is only the fallback (game 1.2.5.0 value). */
 	inline constexpr const TCHAR* ResourceSinkBuildClassPath = TEXT("/Game/FactoryGame/Buildable/Factory/ResourceSink/Build_ResourceSink.Build_ResourceSink_C");

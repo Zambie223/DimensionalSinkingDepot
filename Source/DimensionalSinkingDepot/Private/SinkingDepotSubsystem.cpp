@@ -421,27 +421,32 @@ void ASinkingDepotSubsystem::ApplyConfig(const TCHAR* Reason)
 	SinkingDepot::Overflow::FRuntime& Runtime = SinkingDepot::Overflow::Runtime();
 	const bool bCantKeepUp = ReadBoolSetting(SinkingDepot::KeySinkWhenUploaderCantKeepUp, SinkingDepot::DefaultSinkWhenUploaderCantKeepUp);
 	const bool bRequirePower = ReadBoolSetting(SinkingDepot::KeyRequirePower, SinkingDepot::DefaultRequirePower);
+	const bool bVanillaSinks = ReadBoolSetting(SinkingDepot::KeyVanillaUploadersSink, SinkingDepot::DefaultVanillaUploadersSink);
 	Runtime.bSinkWhenUploaderCantKeepUp.store(bCantKeepUp, std::memory_order_relaxed);
 	Runtime.bRequirePower.store(bRequirePower, std::memory_order_relaxed);
+	Runtime.bVanillaUploadersSink.store(bVanillaSinks, std::memory_order_relaxed);
 	const bool bFirst = FCString::Strcmp(Reason, TEXT("Init")) == 0;
 	if (bFirst)
 	{
 		Runtime.PowerMW.store(ReadSinkPowerMW(), std::memory_order_relaxed);
 	}
-	if (bFirst || bCantKeepUp != bAppliedCantKeepUp || bRequirePower != bAppliedRequirePower)
+	if (bFirst || bCantKeepUp != bAppliedCantKeepUp || bRequirePower != bAppliedRequirePower || bVanillaSinks != bAppliedVanillaSinks)
 	{
-		UE_LOG(LogSinkingDepot, Log, TEXT("Applied (%s): %s = %s, %s = %s (%.1f MW while sinking)"), Reason,
+		UE_LOG(LogSinkingDepot, Log, TEXT("Applied (%s): %s = %s, %s = %s (%.1f MW while sinking), %s = %s"), Reason,
 			SinkingDepot::KeySinkWhenUploaderCantKeepUp, bCantKeepUp ? TEXT("on") : TEXT("off"),
-			SinkingDepot::KeyRequirePower, bRequirePower ? TEXT("on") : TEXT("off"), Runtime.PowerMW.load());
+			SinkingDepot::KeyRequirePower, bRequirePower ? TEXT("on") : TEXT("off"), Runtime.PowerMW.load(),
+			SinkingDepot::KeyVanillaUploadersSink, bVanillaSinks ? TEXT("on") : TEXT("off"));
 	}
 	bAppliedCantKeepUp = bCantKeepUp;
 	bAppliedRequirePower = bRequirePower;
+	bAppliedVanillaSinks = bVanillaSinks;
 }
 
 bool ASinkingDepotSubsystem::IsSettingKey(const FString& Key)
 {
 	return Key.Equals(SinkingDepot::KeySinkWhenUploaderCantKeepUp, ESearchCase::IgnoreCase)
-		|| Key.Equals(SinkingDepot::KeyRequirePower, ESearchCase::IgnoreCase);
+		|| Key.Equals(SinkingDepot::KeyRequirePower, ESearchCase::IgnoreCase)
+		|| Key.Equals(SinkingDepot::KeyVanillaUploadersSink, ESearchCase::IgnoreCase);
 }
 
 bool ASinkingDepotSubsystem::SetBoolSetting(const UWorld* World, const FString& Key, const bool bValue, FString& OutMessage)
@@ -453,7 +458,8 @@ bool ASinkingDepotSubsystem::SetBoolSetting(const UWorld* World, const FString& 
 	}
 	if (!IsSettingKey(Key))
 	{
-		OutMessage = FString::Printf(TEXT("Unknown key '%s'. Valid keys: %s, %s"), *Key, SinkingDepot::KeySinkWhenUploaderCantKeepUp, SinkingDepot::KeyRequirePower);
+		OutMessage = FString::Printf(TEXT("Unknown key '%s'. Valid keys: %s, %s, %s"), *Key, SinkingDepot::KeySinkWhenUploaderCantKeepUp,
+			SinkingDepot::KeyRequirePower, SinkingDepot::KeyVanillaUploadersSink);
 		return false;
 	}
 	UConfigPropertyBool* Property = FindBoolProperty(GetConfigRootSection(World), Key);
@@ -514,9 +520,10 @@ void ASinkingDepotSubsystem::DescribeStatus(FOutputDevice& Ar) const
 	const SinkingDepot::Overflow::FRuntime& Runtime = SinkingDepot::Overflow::Runtime();
 	TArray<FString> Lines;
 	Lines.Add(FString::Printf(TEXT("Dimensional Sinking Depot status (%s)"), NetModeName(World)));
-	Lines.Add(FString::Printf(TEXT("  Settings (this machine's Mod Options): %s = %s, %s = %s (%.1f MW while sinking)"),
+	Lines.Add(FString::Printf(TEXT("  Settings (this machine's Mod Options): %s = %s, %s = %s (%.1f MW while sinking), %s = %s"),
 		SinkingDepot::KeySinkWhenUploaderCantKeepUp, Runtime.bSinkWhenUploaderCantKeepUp.load() ? TEXT("on") : TEXT("off"),
-		SinkingDepot::KeyRequirePower, Runtime.bRequirePower.load() ? TEXT("on") : TEXT("off"), Runtime.PowerMW.load()));
+		SinkingDepot::KeyRequirePower, Runtime.bRequirePower.load() ? TEXT("on") : TEXT("off"), Runtime.PowerMW.load(),
+		SinkingDepot::KeyVanillaUploadersSink, Runtime.bVanillaUploadersSink.load() ? TEXT("on") : TEXT("off")));
 	Lines.Add(FString::Printf(TEXT("  Depot subsystem: %s, AWESOME Sink subsystem: %s"),
 		Runtime.Depot.load() ? TEXT("found") : TEXT("MISSING"), Runtime.Sink.load() ? TEXT("found") : TEXT("MISSING")));
 

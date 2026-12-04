@@ -37,6 +37,18 @@ bool SinkingDepot::IsSinkingDepot(const AActor* Actor)
 	return Class->GetFName() == ClassName && Class->GetPackage()->GetFName() == PackageName;
 }
 
+bool SinkingDepot::IsVanillaUploader(const AActor* Actor)
+{
+	if (!Actor)
+	{
+		return false;
+	}
+	static const FName ClassName(VanillaBuildClassName);
+	static const FName PackageName(VanillaBuildPackageName);
+	const UClass* Class = Actor->GetClass();
+	return Class->GetFName() == ClassName && Class->GetPackage()->GetFName() == PackageName;
+}
+
 namespace SinkingDepot::Overflow
 {
 	namespace
@@ -252,7 +264,14 @@ namespace SinkingDepot::Overflow
 
 		void OnFactoryTick(AFGCentralStorageContainer* Self)
 		{
-			if (!SinkingDepot::IsSinkingDepot(Self) || !Self->HasAuthority())
+			// Our building, or (with the setting on) a normal uploader, which then sinks like a Sinking Depot that needs no
+			// power: no power check or draw, no grinder window, no activity record (that drives the grinder windows).
+			const bool bOurs = SinkingDepot::IsSinkingDepot(Self);
+			if (!bOurs && !(GRuntime.bVanillaUploadersSink.load(std::memory_order_relaxed) && SinkingDepot::IsVanillaUploader(Self)))
+			{
+				return;
+			}
+			if (!Self->HasAuthority())
 			{
 				return;
 			}
@@ -268,8 +287,8 @@ namespace SinkingDepot::Overflow
 				return;
 			}
 			// With "require power" on, an unpowered building only uploads, like the vanilla uploader; overflow waits.
-			const bool bRequirePower = GRuntime.bRequirePower.load(std::memory_order_relaxed);
-			UFGPowerInfoComponent* Power = Self->GetPowerInfo();
+			const bool bRequirePower = bOurs && GRuntime.bRequirePower.load(std::memory_order_relaxed);
+			UFGPowerInfoComponent* Power = bOurs ? Self->GetPowerInfo() : nullptr;
 			if (bRequirePower && !IsPoweredCached(Self))
 			{
 				SetDraw(Power, 0.0f);
@@ -278,6 +297,10 @@ namespace SinkingDepot::Overflow
 			// Buffer first: freeing room there may let a waiting belt item fit, so it gets uploaded rather than sunk.
 			int64 Sunk = SinkFullItemsFromInventory(Inventory, Sink);
 			Sunk += SinkFromBelts(Self, Inventory, Sink, GRuntime.bSinkWhenUploaderCantKeepUp.load(std::memory_order_relaxed));
+			if (!bOurs)
+			{
+				return;
+			}
 			if (Sunk > 0)
 			{
 				RecordSinking(Self);

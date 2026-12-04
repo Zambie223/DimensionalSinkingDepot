@@ -138,6 +138,7 @@ private:
 
 	bool bAppliedCantKeepUp = true;
 	bool bAppliedRequirePower = false;
+	bool bAppliedVanillaSinks = false;
 	FTimerHandle WatchdogTimer;
 	FTimerHandle ActivityTimer;
 };

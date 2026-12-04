@@ -2,6 +2,11 @@
 
 Changes made after the first public release are listed here.
 
+## 0.3.4
+
+### Added
+- A Mod Options setting, "Normal Dimensional Depot Uploaders sink overflow too" (off by default). When it's on, normal Dimensional Depot Uploaders sink their overflow into the AWESOME Sink by the same rules as a Dimensional Sinking Depot, but never need power. They keep their normal look and window. On a dedicated server: `SinkingDepot.Set VanillaUploadersSink on`.
+
 ## 0.3.3
 
 ### Fixed
