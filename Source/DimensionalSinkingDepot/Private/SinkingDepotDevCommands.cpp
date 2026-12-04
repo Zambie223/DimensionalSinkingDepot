@@ -1883,7 +1883,7 @@ namespace
 	}
 
 	/** The building standing on Spot (the swap's result), or null. */
-	AFGCentralStorageContainer* UploaderAt(UWorld* World, const FVector& Spot)
+	AFGCentralStorageContainer* SwapResultAt(UWorld* World, const FVector& Spot)
 	{
 		for (TActorIterator<AFGCentralStorageContainer> It(World); It; ++It)
 		{
@@ -1993,7 +1993,7 @@ namespace
 						P2->ToggleBuildGun();
 					}
 				}
-				AFGCentralStorageContainer* Now = UploaderAt(W2, Spot);
+				AFGCentralStorageContainer* Now = SwapResultAt(W2, Spot);
 				UE_LOG(LogSinkingDepot, Log, TEXT("[dev] Regression 6 %s: now on the spot: %s"), *Label, *GetNameSafe(Now));
 				OnDone(W2, bOurs, bTargeted, Now);
 			});
@@ -2833,7 +2833,7 @@ namespace
 	TArray<FString> GConvertLines;
 
 	constexpr const TCHAR* StorageContainerPath = TEXT("/Game/FactoryGame/Buildable/Factory/StorageContainerMk1/Build_StorageContainerMk1.Build_StorageContainerMk1_C");
-	constexpr const TCHAR* PowerPolePath = TEXT("/Game/FactoryGame/Buildable/Factory/PowerPoleMk1/Build_PowerPoleMk1.Build_PowerPoleMk1_C");
+	// PowerPolePath is defined with the regression (step 6), above.
 	constexpr const TCHAR* Slot5SwatchPath = TEXT("/Game/FactoryGame/Buildable/-Shared/Customization/Swatches/SwatchDesc_Slot5.SwatchDesc_Slot5_C");
 	constexpr const TCHAR* DesignerPath = TEXT("/Game/FactoryGame/Buildable/Factory/BlueprintDesigner/Build_BlueprintDesigner.Build_BlueprintDesigner_C");
 	constexpr int32 ConvertMercerCount = 20;
