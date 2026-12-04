@@ -163,6 +163,26 @@ namespace SinkingDepot::Window
 		ScheduleDefaultPaint(Building);
 	}
 
+	/**
+	 * Dev builds only: proof line for the PostLoadGame hook (the offset should match SML's "This adjustment", the class
+	 * should be real). A function of its own because preprocessor directives can't go inside the SUBSCRIBE macro's
+	 * arguments (undefined behaviour; MSVC rejects them). Same #if as InstallHooks' only caller, so editor builds don't
+	 * see an unused static function.
+	 */
+#if !WITH_EDITOR
+	static void LogPostLoadProof(const IFGSaveInterface* SaveSelf, const AFGCentralStorageContainer* Self)
+	{
+#if SINKINGDEPOT_DEV_COMMANDS
+		UE_LOG(LogSinkingDepot, Log, TEXT("[dev] PostLoadGame: hook this %p, container %p (offset 0x%llx), %s, loaded-from-save tag %d"),
+			SaveSelf, Self, static_cast<unsigned long long>(reinterpret_cast<const uint8*>(SaveSelf) - reinterpret_cast<const uint8*>(Self)),
+			*Self->GetClass()->GetName(), Self->Tags.Contains(LoadedFromSaveTag) ? 1 : 0);
+#else
+		(void)SaveSelf;
+		(void)Self;
+#endif
+	}
+#endif
+
 	void InstallHooks()
 	{
 #if !WITH_EDITOR
@@ -182,12 +202,7 @@ namespace SinkingDepot::Window
 				{
 					Self->Tags.AddUnique(LoadedFromSaveTag);
 				}
-#if SINKINGDEPOT_DEV_COMMANDS
-				// Proof line for the dev checks: offset should match SML's "This adjustment", the class should be real.
-				UE_LOG(LogSinkingDepot, Log, TEXT("[dev] PostLoadGame: hook this %p, container %p (offset 0x%llx), %s, loaded-from-save tag %d"),
-					SaveSelf, Self, static_cast<unsigned long long>(reinterpret_cast<const uint8*>(SaveSelf) - reinterpret_cast<const uint8*>(Self)),
-					*Self->GetClass()->GetName(), Self->Tags.Contains(LoadedFromSaveTag) ? 1 : 0);
-#endif
+				LogPostLoadProof(SaveSelf, Self);
 			});
 		SUBSCRIBE_METHOD_VIRTUAL_AFTER(AFGBuildableFactory::OnBuildEffectFinished, GetMutableDefault<AFGCentralStorageContainer>(),
 			[](AFGBuildableFactory* Self) { OnBuildingReady(Self); });
