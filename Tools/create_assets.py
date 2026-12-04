@@ -14,6 +14,7 @@ Assets (paths must match SinkingDepotConstants.h and the dev commands; renaming 
 Everything is updated in place, so re-running is safe. Vanilla assets are only referenced, never copied.
 """
 import os
+import sys
 
 import unreal
 
@@ -502,6 +503,12 @@ def make_config():
 
 
 def main():
+    # --config-only (or env SINKINGDEPOT_ASSETS=config): only the Mod Options asset, so a settings change doesn't
+    # re-save the icons, material and buildable assets (0.3.4: VanillaUploadersSink).
+    if "--config-only" in sys.argv or os.environ.get("SINKINGDEPOT_ASSETS") == "config":
+        make_config()
+        info("Config asset created or updated (config only)")
+        return
     big_icon, small_icon = make_icons()
     make_grinder_material()
     build_class = make_build()

@@ -106,7 +106,7 @@ if config is not None:
     root = config.get_editor_property("root_section")
     props = root.get_editor_property("section_properties") if root is not None else {}
     log(f"Config id='{config_id.get_editor_property('mod_reference')}' props={[(k, v.get_class().get_name(), v.get_editor_property('default_value')) for k, v in props.items()]}")
-    for key, default in (("SinkWhenUploaderCantKeepUp", True), ("RequirePower", False)):
+    for key, default in (("SinkWhenUploaderCantKeepUp", True), ("RequirePower", False), ("VanillaUploadersSink", False)):
         if key not in props:
             problem(f"Config key {key} missing")
         elif props[key].get_editor_property("default_value") != default:
