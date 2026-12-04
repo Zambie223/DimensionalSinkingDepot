@@ -174,8 +174,9 @@ namespace SinkingDepot::Window
 	 *   unchanged (SML logs "This adjustment: 0x2b8"), so the raw pointer is the interface: view it as the interface
 	 *   (through void*, no adjustment), then static_cast down to the container (subtracts the offset).
 	 * - Linux (Itanium ABI, clang): an override of a secondary-base virtual also gets a primary-vtable entry that takes
-	 *   the full object, so the raw pointer is most likely the container already. ABI reasoning, not tested in game;
-	 *   Linux keeps exactly the 0.1.0-0.3.1 behaviour, so this fix changes nothing there.
+	 *   the full object, and SML hooks that entry (its Linux server log shows "This adjustment: 0x0, virtual function
+	 *   table offset: 0x7f0" for this hook), so the raw pointer is the container already. Linux keeps exactly the
+	 *   0.1.0-0.3.1 behaviour, which was correct there.
 	 */
 	static AFGCentralStorageContainer* ContainerFromSaveHookThis(AFGCentralStorageContainer* Raw)
 	{
