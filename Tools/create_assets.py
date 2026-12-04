@@ -474,9 +474,11 @@ def make_config():
             "Connect power to the connector at its back corner.\n" + host_note)),
         (VANILLA_KEY, "Normal Dimensional Depot Uploaders sink overflow too", False, (
             "On: normal Dimensional Depot Uploaders also sink their overflow into the AWESOME Sink, by the same rules as a "
-            "Dimensional Sinking Depot (including the first setting), but never need power. They keep their normal look, "
-            "window and cost.\n"
-            "Off: normal uploaders behave like vanilla.\n" + host_note)),
+            "Dimensional Sinking Depot (including the first setting), but never need power, and their window gets the "
+            "AWESOME Sink tab. The Dimensional Sinking Depot is hidden from the build menu, since it would do the same; "
+            "Sinking Depots you already built keep working. While it is hidden, blueprints containing Sinking Depots can't "
+            "be placed and the build gun can't sample one.\n"
+            "Off: normal uploaders behave like vanilla, and the Sinking Depot is back in the build menu.\n" + host_note)),
     ]
     section_properties = {}
     for key, display_name, default, tooltip in specs:

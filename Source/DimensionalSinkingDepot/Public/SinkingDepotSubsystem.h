@@ -38,7 +38,7 @@ public:
 	/** Returns this mod's live configuration root section, or null if the configuration is not registered. */
 	static UConfigPropertySection* GetConfigRootSection(const UWorld* World);
 
-	/** True for a setting key the console can change (SinkWhenUploaderCantKeepUp, RequirePower). */
+	/** True for a setting key the console can change (SinkWhenUploaderCantKeepUp, RequirePower, VanillaUploadersSink). */
 	static bool IsSettingKey(const FString& Key);
 
 	/** Sets one of this machine's settings, saves it to the config file, and applies it (server, host or single player only). */
@@ -51,6 +51,19 @@ public:
 	bool GrantIfResearched(const TCHAR* Reason);
 
 	TSubclassOf<UFGSchematic> GetDepotResearch() const { return DepotResearch; }
+
+	/**
+	 * Everyone: the host's or server's VanillaUploadersSink setting (replicated), so clients give normal uploaders the
+	 * AWESOME Sink tab only when the host has them sinking.
+	 */
+	bool AreVanillaUploadersSinking() const { return bVanillaUploadersSinkReplicated; }
+
+	/**
+	 * Server: hides the Sinking Depot from the build menu while normal uploaders sink (VanillaUploadersSink on) and shows
+	 * it again when the setting is off, by removing or re-adding its recipe in the recipe manager (replicated to clients).
+	 * Only once the building is unlocked. Returns true if the recipe is available afterwards.
+	 */
+	bool ApplyRecipeVisibility(const TCHAR* Reason);
 
 	/** True if this building's grinder should be running (it sank something within the last moment). */
 	bool IsGrinderActive(const AActor* Building) const;
@@ -129,6 +142,10 @@ private:
 	/** Sinking Depots that sank something recently. Replicated; it only changes when a building starts or stops. */
 	UPROPERTY(ReplicatedUsing = OnRep_ActiveSinkers)
 	TArray<TObjectPtr<AActor>> ActiveSinkers;
+
+	/** The host's or server's VanillaUploadersSink, for clients' AWESOME Sink tab. */
+	UPROPERTY(Replicated)
+	bool bVanillaUploadersSinkReplicated = false;
 
 	/** What this machine's windows were last set to, so only changes are applied. */
 	TSet<TWeakObjectPtr<AActor>> AppliedActive;

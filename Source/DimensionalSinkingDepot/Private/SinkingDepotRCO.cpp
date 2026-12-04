@@ -30,7 +30,10 @@ void USinkingDepotRCO::Server_PrintCoupons_Implementation(AFGCentralStorageConta
 	AFGCharacterPlayer* Player = Controller ? Cast<AFGCharacterPlayer>(Controller->GetPawn()) : nullptr;
 	AFGResourceSinkSubsystem* Sink = AFGResourceSinkSubsystem::Get(GetWorld());
 	UFGInventoryComponent* Inventory = Player ? Player->GetInventory() : nullptr;
-	if (!Depot || !SinkingDepot::IsSinkingDepot(Depot) || !Inventory || !Sink || !Sink->GetCouponClass())
+	// Sinking Depots, or normal uploaders while this server has them sinking (VanillaUploadersSink).
+	const bool bAllowed = SinkingDepot::IsSinkingDepot(Depot)
+		|| (SinkingDepot::IsVanillaUploader(Depot) && SinkingDepot::Overflow::Runtime().bVanillaUploadersSink.load(std::memory_order_relaxed));
+	if (!Depot || !bAllowed || !Inventory || !Sink || !Sink->GetCouponClass())
 	{
 		UE_LOG(LogSinkingDepot, Warning, TEXT("Print coupons refused: depot %s, player %s, sink %d"), *GetNameSafe(Depot), *GetNameSafe(Player), Sink != nullptr);
 		Client_PrintResult(0, Sink ? Sink->GetNumCoupons() : 0, true);

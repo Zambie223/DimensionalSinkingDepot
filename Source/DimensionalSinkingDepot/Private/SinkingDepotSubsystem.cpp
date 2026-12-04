@@ -19,6 +19,8 @@
 #include "EngineUtils.h"
 #include "FGCentralStorageSubsystem.h"
 #include "FGResourceSinkSubsystem.h"
+#include "FGRecipe.h"
+#include "FGRecipeManager.h"
 #include "FGSchematic.h"
 #include "FGSchematicManager.h"
 #include "Subsystem/SubsystemActorManager.h"
@@ -83,6 +85,7 @@ void ASinkingDepotSubsystem::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ASinkingDepotSubsystem, ActiveSinkers);
+	DOREPLIFETIME(ASinkingDepotSubsystem, bVanillaUploadersSinkReplicated);
 }
 
 bool ASinkingDepotSubsystem::IsGrinderActive(const AActor* Building) const
@@ -440,6 +443,11 @@ void ASinkingDepotSubsystem::ApplyConfig(const TCHAR* Reason)
 	bAppliedCantKeepUp = bCantKeepUp;
 	bAppliedRequirePower = bRequirePower;
 	bAppliedVanillaSinks = bVanillaSinks;
+	if (HasAuthority())
+	{
+		bVanillaUploadersSinkReplicated = bVanillaSinks;
+		ApplyRecipeVisibility(Reason);
+	}
 }
 
 bool ASinkingDepotSubsystem::IsSettingKey(const FString& Key)
@@ -502,6 +510,7 @@ bool ASinkingDepotSubsystem::GrantIfResearched(const TCHAR* Reason)
 	}
 	if (Schematics->IsSchematicPurchased(OwnSchematic))
 	{
+		ApplyRecipeVisibility(Reason);
 		return true;
 	}
 	if (!Schematics->IsSchematicPurchased(DepotResearch))
@@ -511,7 +520,36 @@ bool ASinkingDepotSubsystem::GrantIfResearched(const TCHAR* Reason)
 	Schematics->GiveAccessToSchematic(OwnSchematic, nullptr, ESchematicUnlockFlags::BlockTelemetry);
 	const bool bNowUnlocked = Schematics->IsSchematicPurchased(OwnSchematic);
 	UE_LOG(LogSinkingDepot, Log, TEXT("Granted the Dimensional Sinking Depot schematic (%s): %s"), Reason, bNowUnlocked ? TEXT("unlocked") : TEXT("FAILED"));
+	if (bNowUnlocked)
+	{
+		// The unlock just (re)added the recipe; hide it again if normal uploaders sink.
+		ApplyRecipeVisibility(Reason);
+	}
 	return bNowUnlocked;
+}
+
+bool ASinkingDepotSubsystem::ApplyRecipeVisibility(const TCHAR* Reason)
+{
+	AFGSchematicManager* Schematics = AFGSchematicManager::Get(GetWorld());
+	AFGRecipeManager* Recipes = AFGRecipeManager::Get(GetWorld());
+	static TSubclassOf<UFGRecipe> Recipe = LoadClass<UFGRecipe>(nullptr, SinkingDepot::RecipeClassPath);
+	if (!HasAuthority() || !Schematics || !Recipes || !Recipe || !OwnSchematic || !Schematics->IsSchematicPurchased(OwnSchematic))
+	{
+		return false; // Not unlocked (yet): nothing to show or hide.
+	}
+	const bool bHide = SinkingDepot::Overflow::Runtime().bVanillaUploadersSink.load(std::memory_order_relaxed);
+	const bool bAvailable = Recipes->IsRecipeAvailable(Recipe);
+	if (bHide && bAvailable)
+	{
+		Recipes->RemoveAvailableRecipes({Recipe});
+		UE_LOG(LogSinkingDepot, Log, TEXT("Build menu (%s): Dimensional Sinking Depot hidden (%s is on)"), Reason, SinkingDepot::KeyVanillaUploadersSink);
+	}
+	else if (!bHide && !bAvailable)
+	{
+		Recipes->AddAvailableRecipe(Recipe);
+		UE_LOG(LogSinkingDepot, Log, TEXT("Build menu (%s): Dimensional Sinking Depot shown again (%s is off)"), Reason, SinkingDepot::KeyVanillaUploadersSink);
+	}
+	return Recipes->IsRecipeAvailable(Recipe);
 }
 
 void ASinkingDepotSubsystem::DescribeStatus(FOutputDevice& Ar) const
@@ -524,6 +562,11 @@ void ASinkingDepotSubsystem::DescribeStatus(FOutputDevice& Ar) const
 		SinkingDepot::KeySinkWhenUploaderCantKeepUp, Runtime.bSinkWhenUploaderCantKeepUp.load() ? TEXT("on") : TEXT("off"),
 		SinkingDepot::KeyRequirePower, Runtime.bRequirePower.load() ? TEXT("on") : TEXT("off"), Runtime.PowerMW.load(),
 		SinkingDepot::KeyVanillaUploadersSink, Runtime.bVanillaUploadersSink.load() ? TEXT("on") : TEXT("off")));
+	if (const AFGRecipeManager* Recipes = AFGRecipeManager::Get(World))
+	{
+		static TSubclassOf<UFGRecipe> Recipe = LoadClass<UFGRecipe>(nullptr, SinkingDepot::RecipeClassPath);
+		Lines.Add(FString::Printf(TEXT("  In the build menu: %s"), Recipe && Recipes->IsRecipeAvailable(Recipe) ? TEXT("yes") : TEXT("no")));
+	}
 	Lines.Add(FString::Printf(TEXT("  Depot subsystem: %s, AWESOME Sink subsystem: %s"),
 		Runtime.Depot.load() ? TEXT("found") : TEXT("MISSING"), Runtime.Sink.load() ? TEXT("found") : TEXT("MISSING")));
 

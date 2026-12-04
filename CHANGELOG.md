@@ -5,7 +5,7 @@ Changes made after the first public release are listed here.
 ## 0.3.4
 
 ### Added
-- A Mod Options setting, "Normal Dimensional Depot Uploaders sink overflow too" (off by default). When it's on, normal Dimensional Depot Uploaders sink their overflow into the AWESOME Sink by the same rules as a Dimensional Sinking Depot, but never need power. They keep their normal look and window. On a dedicated server: `SinkingDepot.Set VanillaUploadersSink on`.
+- A Mod Options setting, "Normal Dimensional Depot Uploaders sink overflow too" (off by default). When it's on, normal Dimensional Depot Uploaders sink their overflow into the AWESOME Sink by the same rules as a Dimensional Sinking Depot, but never need power, and their window gets the AWESOME Sink tab. The Dimensional Sinking Depot is then hidden from the build menu; Sinking Depots you already built keep working. While it's hidden, blueprints containing Sinking Depots can't be placed and the build gun can't sample one. On a dedicated server: `SinkingDepot.Set VanillaUploadersSink on`.
 
 ## 0.3.3
 

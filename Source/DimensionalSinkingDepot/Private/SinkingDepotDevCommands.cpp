@@ -1756,8 +1756,9 @@ namespace
 	 *    nothing. Off again: it sinks.
 	 * 4. Uploader can't keep up, from the belt: B's buffer is filled with Mercer Spheres (the depot is full of them and
 	 *    the sink refuses them, so they stay), and a fed belt brings Iron Rods, which must be sunk with none lost.
-	 * 5. VanillaUploadersSink (in memory): off, V keeps Iron Plate the depot is full of; on (with RequirePower on), V sinks
-	 *    them without power and gets no grinder state.
+	 * 5. VanillaUploadersSink, switched through the real settings path: off, V keeps Iron Plate the depot is full of and
+	 *    the Sinking Depot is in the build menu; on (with RequirePower on, in memory), V sinks them without power, gets no
+	 *    grinder state, and the Sinking Depot is hidden from the build menu; off again, it is back.
 	 */
 	struct FRegression
 	{
@@ -1823,9 +1824,11 @@ namespace
 	}
 
 	/**
-	 * Step 5 (0.3.4): the VanillaUploadersSink setting, in memory only (restored afterwards). The depot is full of Iron
-	 * Plate (step 2). Off: the vanilla uploader V keeps 20 plates like vanilla. On, with RequirePower also on: V sinks
-	 * them anyway (normal uploaders never need power) and gets no grinder state.
+	 * Step 5 (0.3.4): the VanillaUploadersSink setting, switched with SetBoolSetting (saved and applied like the console
+	 * command; the test run restores the config files). The depot is full of Iron Plate (step 2). Off: the vanilla
+	 * uploader V keeps 20 plates like vanilla. On, with RequirePower also on (in memory): V sinks them anyway (normal
+	 * uploaders never need power), gets no grinder state, and the Sinking Depot recipe leaves the build menu. Off again:
+	 * the recipe is back.
 	 */
 	void RegressionVanillaSinks(UWorld* World)
 	{
@@ -1855,7 +1858,12 @@ namespace
 		SinkingDepot::Overflow::FRuntime& R = SinkingDepot::Overflow::Runtime();
 		const bool bOriginalVanilla = R.bVanillaUploadersSink.load();
 		const bool bOriginalPower = R.bRequirePower.load();
-		R.bVanillaUploadersSink.store(false);
+		FString Message;
+		ASinkingDepotSubsystem::SetBoolSetting(World, SinkingDepot::KeyVanillaUploadersSink, false, Message);
+		const AFGRecipeManager* Recipes = AFGRecipeManager::Get(World);
+		const TSubclassOf<UFGRecipe> OurRecipe = LoadClass<UFGRecipe>(nullptr, SinkingDepot::RecipeClassPath);
+		GRegression.Check(TEXT("5 setting off: in the build menu"), Recipes && OurRecipe && Recipes->IsRecipeAvailable(OurRecipe) && !R.bVanillaUploadersSink.load(),
+			FString::Printf(TEXT("recipe available %d (%s)"), Recipes && OurRecipe && Recipes->IsRecipeAvailable(OurRecipe), *Message));
 		const TWeakObjectPtr<AFGCentralStorageContainer> WeakV(V);
 		const int32 Added = V->GetStorageInventory()->AddStack(FInventoryStack(20, Plate), true);
 		After(World, 3.0f, [WeakV, Plate, Added, bOriginalVanilla, bOriginalPower](UWorld* W)
@@ -1867,7 +1875,12 @@ namespace
 				FString::Printf(TEXT("%d of %d Iron Plate still in V"), Left1, Added));
 			const int64 SunkBefore = R1.SunkDepotFull.load();
 			R1.bRequirePower.store(true);
-			R1.bVanillaUploadersSink.store(true);
+			FString OnMessage;
+			ASinkingDepotSubsystem::SetBoolSetting(W, SinkingDepot::KeyVanillaUploadersSink, true, OnMessage);
+			const AFGRecipeManager* Recipes1 = AFGRecipeManager::Get(W);
+			const TSubclassOf<UFGRecipe> OurRecipe1 = LoadClass<UFGRecipe>(nullptr, SinkingDepot::RecipeClassPath);
+			GRegression.Check(TEXT("5 setting on: hidden from the build menu"), Recipes1 && OurRecipe1 && !Recipes1->IsRecipeAvailable(OurRecipe1) && R1.bVanillaUploadersSink.load(),
+				FString::Printf(TEXT("recipe available %d (%s)"), Recipes1 && OurRecipe1 && Recipes1->IsRecipeAvailable(OurRecipe1), *OnMessage));
 			After(W, 3.0f, [WeakV, Plate, Added, bOriginalVanilla, bOriginalPower, SunkBefore](UWorld* W2)
 			{
 				AFGCentralStorageContainer* V2 = WeakV.Get();
@@ -1879,8 +1892,13 @@ namespace
 					FString::Printf(TEXT("sunk %lld of %d, %d left, RequirePower on"), Sunk, Added, Left2));
 				GRegression.Check(TEXT("5 normal uploader gets no grinder state"), S && V2 && !S->IsGrinderActive(V2),
 					FString::Printf(TEXT("active %d"), S && V2 && S->IsGrinderActive(V2)));
-				R2.bVanillaUploadersSink.store(bOriginalVanilla);
 				R2.bRequirePower.store(bOriginalPower);
+				FString BackMessage;
+				ASinkingDepotSubsystem::SetBoolSetting(W2, SinkingDepot::KeyVanillaUploadersSink, bOriginalVanilla, BackMessage);
+				const AFGRecipeManager* Recipes2 = AFGRecipeManager::Get(W2);
+				const TSubclassOf<UFGRecipe> OurRecipe2 = LoadClass<UFGRecipe>(nullptr, SinkingDepot::RecipeClassPath);
+				GRegression.Check(TEXT("5 setting off again: back in the build menu"), bOriginalVanilla || (Recipes2 && OurRecipe2 && Recipes2->IsRecipeAvailable(OurRecipe2)),
+					FString::Printf(TEXT("recipe available %d (%s)"), Recipes2 && OurRecipe2 && Recipes2->IsRecipeAvailable(OurRecipe2), *BackMessage));
 				RegressionFinish(W2);
 			});
 		});

@@ -2,6 +2,7 @@
 
 #include "SinkingDepotLog.h"
 #include "SinkingDepotOverflow.h"
+#include "SinkingDepotSubsystem.h"
 #include "SinkingDepotRCO.h"
 #include "SinkingDepotReflection.h"
 
@@ -335,7 +336,11 @@ namespace
 			UE_LOG(LogSinkingDepot, Warning, TEXT("Uploader panel opened without a building (%s); no AWESOME Sink tab"), *GetNameSafe(Self->mInteractObject));
 		}
 		USinkingDepotSinkPanel* Panel = FindPanel(Window);
-		if (!SinkingDepot::IsSinkingDepot(Depot))
+		// Sinking Depots always; normal uploaders while the host has them sinking (VanillaUploadersSink, replicated).
+		const ASinkingDepotSubsystem* Subsystem = Depot ? ASinkingDepotSubsystem::Get(Depot->GetWorld()) : nullptr;
+		const bool bWantsTab = SinkingDepot::IsSinkingDepot(Depot)
+			|| (SinkingDepot::IsVanillaUploader(Depot) && Subsystem && Subsystem->AreVanillaUploadersSinking());
+		if (!bWantsTab)
 		{
 			// A cached panel we changed before, now opened for a vanilla uploader: back to one tab.
 			if (Panel)

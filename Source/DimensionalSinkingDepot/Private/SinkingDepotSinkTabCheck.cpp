@@ -10,6 +10,7 @@
 #include "SinkingDepotConstants.h"
 #include "SinkingDepotLog.h"
 #include "SinkingDepotOverflow.h"
+#include "SinkingDepotSubsystem.h"
 #include "SinkingDepotReflection.h"
 #include "SinkingDepotSinkTab.h"
 
@@ -49,6 +50,9 @@ namespace
 	int32 GTotal = 0;
 	TWeakObjectPtr<AFGBuildable> GOurs;
 	TWeakObjectPtr<AFGBuildable> GVanilla;
+	/** The building whose window the click and tab helpers use: our building unless a step points them elsewhere (4b). */
+	TWeakObjectPtr<AFGBuildable> GTarget;
+	AFGBuildable* Target() { return GTarget.IsValid() ? GTarget.Get() : GOurs.Get(); }
 	constexpr int32 CouponsGiven = 7;
 
 	void Check(const TCHAR* Name, const bool bPass, const FString& Detail)
@@ -362,7 +366,7 @@ namespace
 	{
 		ClickWidget(World, [Index](UWorld* W) -> UWidget*
 		{
-			const TArray<UWidget*> Buttons = TabButtons(WindowOf(OpenWidgetFor(W, GOurs.Get())));
+			const TArray<UWidget*> Buttons = TabButtons(WindowOf(OpenWidgetFor(W, Target())));
 			return Buttons.IsValidIndex(Index) ? Buttons[Index] : nullptr;
 		});
 	}
@@ -393,7 +397,7 @@ namespace
 
 	UWidget* PanelWidget(UWorld* World, const TCHAR* Name)
 	{
-		USinkingDepotSinkPanel* Panel = PanelOf(WindowOf(OpenWidgetFor(World, GOurs.Get())));
+		USinkingDepotSinkPanel* Panel = PanelOf(WindowOf(OpenWidgetFor(World, Target())));
 		return Panel && Panel->WidgetTree ? Panel->WidgetTree->FindWidget(FName(Name)) : nullptr;
 	}
 
@@ -406,7 +410,7 @@ namespace
 	/** Which content shows, 0 the uploader's, 1 the sink panel, -1 neither or both. And which tab button is highlighted. */
 	void CheckTab(UWorld* World, const TCHAR* Name, const int32 Expected)
 	{
-		UUserWidget* Window = WindowOf(OpenWidgetFor(World, GOurs.Get()));
+		UUserWidget* Window = WindowOf(OpenWidgetFor(World, Target()));
 		const bool bSink = Shown(PanelOf(Window));
 		const bool bVanilla = Shown(VanillaContentOf(Window));
 		const int32 Showing = bSink == bVanilla ? -1 : (bSink ? 1 : 0);
@@ -471,6 +475,65 @@ namespace
 		});
 	}
 
+	/**
+	 * 4b (0.3.4): VanillaUploadersSink on, through the real settings path (saved and applied like the console command; the
+	 * test run restores the config files). The normal uploader's window then has the AWESOME Sink tab: two tabs whose
+	 * titles fit, the sink panel after a click on tab 2, and Print puts the coupons into the (emptied) inventory. Off again
+	 * afterwards.
+	 */
+	void Step4bVanillaOn(UWorld* World)
+	{
+		FString Message;
+		const bool bSet = ASinkingDepotSubsystem::SetBoolSetting(World, SinkingDepot::KeyVanillaUploadersSink, true, Message);
+		const ASinkingDepotSubsystem* Subsystem = ASinkingDepotSubsystem::Get(World);
+		Check(TEXT("4b setting on"), bSet && Subsystem && Subsystem->AreVanillaUploadersSinking(), Message);
+		APlayerController* Controller = World->GetFirstPlayerController();
+		AFGCharacterPlayer* Player = Controller ? Cast<AFGCharacterPlayer>(Controller->GetPawn()) : nullptr;
+		AFGResourceSinkSubsystem* Sink = AFGResourceSinkSubsystem::Get(World);
+		if (Player && Player->GetInventory())
+		{
+			Player->GetInventory()->Empty();
+		}
+		if (Sink && Sink->GetNumCoupons() < 5)
+		{
+			Sink->AddResourceSinkCoupons(5 - Sink->GetNumCoupons(), false);
+		}
+		const int32 Available = Sink ? Sink->GetNumCoupons() : -1;
+		GTarget = GVanilla;
+		Then(World, 1.0f, [Available](UWorld* W)
+		{
+			Open(W, GVanilla.Get());
+			Then(W, 3.0f, [Available](UWorld* W2)
+			{
+				UUserWidget* Window = WindowOf(OpenWidgetFor(W2, GVanilla.Get()));
+				FString Fit;
+				const bool bFits = Window && TitlesFit(Window, Fit);
+				Check(TEXT("4b normal uploader has the AWESOME Sink tab"), Window && TabCount(Window) == 2 && bFits,
+					FString::Printf(TEXT("window %d, tabs %d, titles fit %d (%s)"), Window != nullptr, TabCount(Window), bFits, *Fit));
+				ClickTab(W2, 1);
+				Then(W2, 1.5f, [Available](UWorld* W3)
+				{
+					CheckTab(W3, TEXT("4b click on tab 2 shows the sink panel"), 1);
+					Shot(TEXT("4b_vanilla_on"));
+					ClickPrint(W3);
+					Then(W3, 2.0f, [Available](UWorld* W4)
+					{
+						const AFGResourceSinkSubsystem* Sink4 = AFGResourceSinkSubsystem::Get(W4);
+						Check(TEXT("4b Print on a normal uploader"), Available > 0 && CouponsInInventory(W4) == Available && Sink4 && Sink4->GetNumCoupons() == 0,
+							FString::Printf(TEXT("inventory %d of %d, still available %d"), CouponsInInventory(W4), Available, Sink4 ? Sink4->GetNumCoupons() : -1));
+						Close(W4, GVanilla.Get());
+						GTarget.Reset();
+						FString OffMessage;
+						const bool bOff = ASinkingDepotSubsystem::SetBoolSetting(W4, SinkingDepot::KeyVanillaUploadersSink, false, OffMessage);
+						const ASinkingDepotSubsystem* S4 = ASinkingDepotSubsystem::Get(W4);
+						Check(TEXT("4b setting off again"), bOff && S4 && !S4->AreVanillaUploadersSinking(), OffMessage);
+						Then(W4, 2.0f, Step5ReopenOurs);
+					});
+				});
+			});
+		});
+	}
+
 	void Step4Vanilla(UWorld* World)
 	{
 		Close(World, GOurs.Get());
@@ -487,7 +550,7 @@ namespace
 				Check(TEXT("4 vanilla uploader's tab buttons are back to the frame's size"), Widths.X > 0.0 && FMath::IsNearlyEqual(Widths.X, Widths.Y, 0.5),
 					FString::Printf(TEXT("%.0f, designed %.0f"), Widths.X, Widths.Y));
 				Shot(TEXT("4_vanilla"));
-				Then(W2, 2.0f, [](UWorld* W3) { Close(W3, GVanilla.Get()); Then(W3, 2.0f, Step5ReopenOurs); });
+				Then(W2, 2.0f, [](UWorld* W3) { Close(W3, GVanilla.Get()); Then(W3, 2.0f, Step4bVanillaOn); });
 			});
 		});
 	}

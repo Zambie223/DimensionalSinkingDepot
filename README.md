@@ -48,7 +48,7 @@ Main menu or pause menu > Mods > Dimensional Sinking Depot:
 |---|---|---|
 | Sink overflow even if the Depot has free space | On | Sinks items that arrive faster than the building can upload. Off: the belt waits until the Depot is full for that item. |
 | Require power to sink (like an AWESOME Sink) | Off | Off: the built-in sink is free. On: it only sinks while it has power, and draws what an AWESOME Sink draws (30 MW) while sinking. Without power it still uploads and the overflow backs up. |
-| Normal Dimensional Depot Uploaders sink overflow too | Off | On: normal uploaders also sink their overflow, by the same rules as a Sinking Depot (including the first setting), but never need power. They keep their normal look, window and cost. Off: they behave like vanilla. |
+| Normal Dimensional Depot Uploaders sink overflow too | Off | On: normal uploaders also sink their overflow, by the same rules as a Sinking Depot (including the first setting), but never need power, and their window gets the AWESOME Sink tab. The Sinking Depot is hidden from the build menu (ones already built keep working); while it's hidden, blueprints containing Sinking Depots can't be placed and the build gun can't sample one. Off: normal uploaders behave like vanilla. |
 
 In multiplayer the host's or dedicated server's setting is used.
 
