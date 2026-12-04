@@ -163,21 +163,41 @@ namespace SinkingDepot::Window
 		ScheduleDefaultPaint(Building);
 	}
 
-	/**
-	 * Dev builds only: proof line for the PostLoadGame hook (the offset should match SML's "This adjustment", the class
-	 * should be real). A function of its own because preprocessor directives can't go inside the SUBSCRIBE macro's
-	 * arguments (undefined behaviour; MSVC rejects them). Same #if as InstallHooks' only caller, so editor builds don't
-	 * see an unused static function.
-	 */
+	// Both helpers below exist because preprocessor directives can't go inside the SUBSCRIBE macro's arguments
+	// (undefined behaviour; MSVC rejects them). Same #if as InstallHooks, their only caller, so editor builds don't see
+	// unused static functions.
 #if !WITH_EDITOR
-	static void LogPostLoadProof(const IFGSaveInterface* SaveSelf, const AFGCentralStorageContainer* Self)
+	/**
+	 * The container behind the PostLoadGame hook's 'this'. PostLoadGame_Implementation is declared by IFGSaveInterface,
+	 * a secondary base.
+	 * - Windows (MSVC ABI): the override takes 'this' as the IFGSaveInterface subobject and SML passes it through
+	 *   unchanged (SML logs "This adjustment: 0x2b8"), so the raw pointer is the interface: view it as the interface
+	 *   (through void*, no adjustment), then static_cast down to the container (subtracts the offset).
+	 * - Linux (Itanium ABI, clang): an override of a secondary-base virtual also gets a primary-vtable entry that takes
+	 *   the full object, so the raw pointer is most likely the container already. ABI reasoning, not tested in game;
+	 *   Linux keeps exactly the 0.1.0-0.3.1 behaviour, so this fix changes nothing there.
+	 */
+	static AFGCentralStorageContainer* ContainerFromSaveHookThis(AFGCentralStorageContainer* Raw)
+	{
+#if PLATFORM_WINDOWS
+		return static_cast<AFGCentralStorageContainer*>(static_cast<IFGSaveInterface*>(static_cast<void*>(Raw)));
+#else
+		return Raw;
+#endif
+	}
+
+	/**
+	 * Dev builds only: proof line for the PostLoadGame hook. On Windows the offset should equal SML's "This adjustment"
+	 * for the hook; the class should be real.
+	 */
+	static void LogPostLoadProof(const void* Raw, const AFGCentralStorageContainer* Self)
 	{
 #if SINKINGDEPOT_DEV_COMMANDS
 		UE_LOG(LogSinkingDepot, Log, TEXT("[dev] PostLoadGame: hook this %p, container %p (offset 0x%llx), %s, loaded-from-save tag %d"),
-			SaveSelf, Self, static_cast<unsigned long long>(reinterpret_cast<const uint8*>(SaveSelf) - reinterpret_cast<const uint8*>(Self)),
+			Raw, Self, static_cast<unsigned long long>(static_cast<const uint8*>(Raw) - reinterpret_cast<const uint8*>(Self)),
 			*Self->GetClass()->GetName(), Self->Tags.Contains(LoadedFromSaveTag) ? 1 : 0);
 #else
-		(void)SaveSelf;
+		(void)Raw;
 		(void)Self;
 #endif
 	}
@@ -187,22 +207,18 @@ namespace SinkingDepot::Window
 	{
 #if !WITH_EDITOR
 		// Buildings coming out of a save get PostLoadGame (before their BeginPlay); mark them so the default paint skips them.
-		// PostLoadGame_Implementation is declared by IFGSaveInterface, a secondary base, so MSVC compiles the override to
-		// take 'this' as the IFGSaveInterface subobject and SML passes that pointer through unchanged (its log shows
-		// "This adjustment: 0x2b8" for this hook). The handler's parameter is typed as the container but holds the
-		// interface pointer: reinterpret it as the interface (no adjustment), then static_cast down (subtracts the offset).
-		// Typing the lambda parameter as IFGSaveInterface* would not work: the implicit upcast would add the offset again.
-		// Using the parameter as the container directly reads and writes 0x2b8 bytes off (0.1.0-0.3.1).
+		// The handler's parameter is typed as the container but, on Windows, holds the IFGSaveInterface 'this' (see
+		// ContainerFromSaveHookThis). Typing the lambda parameter as IFGSaveInterface* would not work: the implicit upcast
+		// would add the offset again. 0.1.0-0.3.1 used the parameter as the container, 0x2b8 bytes off on Windows.
 		SUBSCRIBE_METHOD_VIRTUAL_AFTER(AFGCentralStorageContainer::PostLoadGame_Implementation, GetMutableDefault<AFGCentralStorageContainer>(),
 			[](AFGCentralStorageContainer* RawSelf, int32 SaveVersion, int32 GameVersion)
 			{
-				IFGSaveInterface* SaveSelf = reinterpret_cast<IFGSaveInterface*>(RawSelf);
-				AFGCentralStorageContainer* Self = static_cast<AFGCentralStorageContainer*>(SaveSelf);
+				AFGCentralStorageContainer* Self = ContainerFromSaveHookThis(RawSelf);
 				if (SinkingDepot::IsSinkingDepot(Self))
 				{
 					Self->Tags.AddUnique(LoadedFromSaveTag);
 				}
-				LogPostLoadProof(SaveSelf, Self);
+				LogPostLoadProof(RawSelf, Self);
 			});
 		SUBSCRIBE_METHOD_VIRTUAL_AFTER(AFGBuildableFactory::OnBuildEffectFinished, GetMutableDefault<AFGCentralStorageContainer>(),
 			[](AFGBuildableFactory* Self) { OnBuildingReady(Self); });
