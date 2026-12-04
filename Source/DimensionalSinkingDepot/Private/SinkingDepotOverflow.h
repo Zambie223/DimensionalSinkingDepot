@@ -50,6 +50,16 @@ namespace SinkingDepot::Overflow
 	 */
 	void OnBuildingBeginPlay(AFGCentralStorageContainer* Building);
 
+	/**
+	 * Server side, game thread, once a frame: re-reads the depot count and limit and the sinkability of every item the
+	 * factory ticks have asked about, through the (hookable) subsystem methods, for the factory-tick hook to look up.
+	 * Returns how many items it refreshed.
+	 */
+	int32 RefreshItemStates();
+
+	/** Server side, game thread: forgets every item state (world end). */
+	void ClearItemStates();
+
 	/** Server side, game thread: true if this building is unpowered while power is required (for the status command). */
 	bool IsBlockedByPower(const AActor* Building);
 

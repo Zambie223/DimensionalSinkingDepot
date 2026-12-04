@@ -80,6 +80,8 @@ protected:
 	virtual void Init() override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	/** Server only (enabled in BeginPlay): refreshes the per-item states the factory-tick hook reads. */
+	virtual void Tick(float DeltaSeconds) override;
 
 private:
 	void CacheGameSubsystems();

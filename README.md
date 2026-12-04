@@ -124,6 +124,10 @@ to it.
 
 ## Status
 
+Version 0.3.3 fixes a crash, and too-early sinking, when AnyStorageDepot is installed (see
+[CHANGELOG.md](CHANGELOG.md)). On Satisfactory 1.2.5.1 it passed the automated in-game check with and without
+AnyStorageDepot 1.1.1, and loading a save made with 0.2.0.
+
 Version 0.3.2 fixes a bug on Windows in how the mod handled Dimensional Depot Uploaders coming out of a save (see
 [CHANGELOG.md](CHANGELOG.md)). On Satisfactory 1.2.5.1 on Windows it passed loading a save made with 0.2.0, with every
 Sinking Depot in it recognised as loaded from the save.

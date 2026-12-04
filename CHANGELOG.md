@@ -2,10 +2,16 @@
 
 Changes made after the first public release are listed here.
 
+## 0.3.3
+
+### Fixed
+- With AnyStorageDepot installed, the game could crash ("Assertion failed: IsInGameThread()") while a Dimensional Sinking Depot had items waiting. The Sinking Depot now reads the Dimensional Depot's contents only on the game thread, so other mods' changes to that code are safe. This affected every version.
+- With AnyStorageDepot installed, outside dedicated servers, a Dimensional Sinking Depot could treat the Dimensional Depot as full too early and sink items it still had room for, because the count it read included your storage containers. It now checks the Dimensional Depot's own contents.
+
 ## 0.3.2
 
 ### Fixed
-- On Windows (the game and Windows dedicated servers), loading a save no longer reads the wrong memory for every Dimensional Depot Uploader in it (present since 0.1.0). Linux dedicated servers were not affected. No crash from it is known, but it could have caused one. Because of it, the mod could also fail to recognise Dimensional Sinking Depots coming from the save, so one painted with the FICSIT default swatch could go back to the mod's white and orange after loading.
+- On Windows (the game and Windows dedicated servers), loading a save no longer reads the wrong memory for every Dimensional Depot Uploader in it (present since 0.1.0). No crash from it is known, but it could have caused one. Because of it, the mod could also fail to recognise Dimensional Sinking Depots coming from the save, so one painted with the FICSIT default swatch could go back to the mod's white and orange after loading. Linux dedicated servers never read the wrong memory, but the repaint most likely still happens there; a fix is planned.
 
 ## 0.3.1
 

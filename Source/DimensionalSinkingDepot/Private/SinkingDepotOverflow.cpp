@@ -18,8 +18,11 @@
 #include "HAL/CriticalSection.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/ScopeLock.h"
+#include "Misc/ScopeRWLock.h"
 #include "Patching/NativeHookManager.h"
+#include "ItemAmount.h"
 #include "Resources/FGItemDescriptor.h"
+#include "UObject/UnrealType.h"
 #include "UObject/Package.h"
 
 bool SinkingDepot::IsSinkingDepot(const AActor* Actor)
@@ -79,9 +82,59 @@ namespace SinkingDepot::Overflow
 		}
 
 		/**
-		 * The AWESOME Sink only takes items that can be discarded and are worth at least 1 point (per AddPoints_ThreadSafe's
-		 * documentation). Checking first means unsinkable items are never offered, so the game's "could not sink" notice
-		 * never fires and they simply stay in the uploader like vanilla.
+		 * Per item: the depot's count and limit and whether the AWESOME Sink takes it, read on the game thread once a frame
+		 * (RefreshItemStates) and only looked up by factory ticks.
+		 * Why: factory ticks run on worker threads (AFGBuildableSubsystem's ParallelFor). The depot and sink subsystem
+		 * methods are hookable, and other mods' hooks may assume the game thread: AnyStorageDepot's hook on
+		 * GetNumItemsFromCentralStorage runs a TActorIterator and asserts IsInGameThread (crash reported 2026-12-04, every
+		 * version up to 0.3.2). Calling them only from the game thread keeps such hooks safe and still respects their
+		 * answers. Only AddPoints_ThreadSafe (meant for factory threads) is called from the tick.
+		 */
+		struct FItemState
+		{
+			int32 Num = 0;
+			int32 Limit = 0;
+			bool bSinkable = false;
+		};
+		/** Keys are item descriptor classes; cleared when the server world ends (ClearItemStates). */
+		FRWLock GItemStatesLock;
+		TMap<UClass*, FItemState> GItemStates;
+		/** Items a factory tick asked about that have no state yet; the next refresh adds them. */
+		FCriticalSection GWantedLock;
+		TSet<UClass*> GWanted;
+		std::atomic<bool> GHasWanted{false};
+
+		/**
+		 * Factory tick side. False if the item has no state yet (first sight): it's requested for the next frame and the
+		 * caller treats it like vanilla meanwhile (no sinking), so the worst case is one frame of normal uploader behaviour.
+		 */
+		bool LookupItem(const TSubclassOf<UFGItemDescriptor> Item, FItemState& Out)
+		{
+			UClass* Class = Item.Get();
+			if (!Class)
+			{
+				return false;
+			}
+			{
+				FReadScopeLock Lock(GItemStatesLock);
+				if (const FItemState* State = GItemStates.Find(Class))
+				{
+					Out = *State;
+					return true;
+				}
+			}
+			{
+				FScopeLock Lock(&GWantedLock);
+				GWanted.Add(Class);
+			}
+			GHasWanted.store(true, std::memory_order_release);
+			return false;
+		}
+
+		/**
+		 * Game thread. The AWESOME Sink only takes items that can be discarded and are worth at least 1 point (per
+		 * AddPoints_ThreadSafe's documentation). Checking first means unsinkable items are never offered, so the game's
+		 * "could not sink" notice never fires and they simply stay in the uploader like vanilla.
 		 */
 		bool IsSinkable(AFGResourceSinkSubsystem* Sink, const TSubclassOf<UFGItemDescriptor> Item)
 		{
@@ -94,16 +147,11 @@ namespace SinkingDepot::Overflow
 			return Sink->FindResourceSinkPointsForItem(Item, Points, Track) && Points >= 1;
 		}
 
-		bool IsDepotFull(const AFGCentralStorageSubsystem* Depot, const TSubclassOf<UFGItemDescriptor> Item)
-		{
-			return Depot->GetNumItemsFromCentralStorage(Item) >= Depot->GetCentralStorageItemLimit(Item);
-		}
-
 		/**
 		 * Sinks every buffered stack whose item the depot can't take any more of. Runs after vanilla has uploaded this
 		 * tick. Returns how many items were sunk.
 		 */
-		int64 SinkFullItemsFromInventory(UFGInventoryComponent* Inventory, const AFGCentralStorageSubsystem* Depot, AFGResourceSinkSubsystem* Sink)
+		int64 SinkFullItemsFromInventory(UFGInventoryComponent* Inventory, AFGResourceSinkSubsystem* Sink)
 		{
 			int64 Total = 0;
 			const int32 Size = Inventory->GetSizeLinear();
@@ -119,7 +167,8 @@ namespace SinkingDepot::Overflow
 					continue;
 				}
 				const TSubclassOf<UFGItemDescriptor> Item = Stack.Item.GetItemClass();
-				if (!IsDepotFull(Depot, Item) || !IsSinkable(Sink, Item))
+				FItemState State;
+				if (!LookupItem(Item, State) || State.Num < State.Limit || !State.bSinkable)
 				{
 					continue;
 				}
@@ -143,8 +192,8 @@ namespace SinkingDepot::Overflow
 		 * them (always), or the uploader has no room for them (only with the setting on). Going belt-side keeps the
 		 * uploader's own buffer and upload order untouched, and works for mixed belts. Returns how many items were sunk.
 		 */
-		int64 SinkFromBelts(AFGCentralStorageContainer* Self, UFGInventoryComponent* Inventory, const AFGCentralStorageSubsystem* Depot,
-			AFGResourceSinkSubsystem* Sink, const bool bSinkWhenCantKeepUp)
+		int64 SinkFromBelts(AFGCentralStorageContainer* Self, UFGInventoryComponent* Inventory, AFGResourceSinkSubsystem* Sink,
+			const bool bSinkWhenCantKeepUp)
 		{
 			int64 Total = 0;
 			TInlineComponentArray<UFGFactoryConnectionComponent*> Connections(Self);
@@ -164,11 +213,12 @@ namespace SinkingDepot::Overflow
 					}
 					const FInventoryItem& Next = Waiting[0];
 					const TSubclassOf<UFGItemDescriptor> Item = Next.GetItemClass();
-					if (!IsSinkable(Sink, Item))
+					FItemState State;
+					if (!LookupItem(Item, State) || !State.bSinkable)
 					{
 						break; // Waits like vanilla.
 					}
-					const bool bDepotFull = IsDepotFull(Depot, Item);
+					const bool bDepotFull = State.Num >= State.Limit;
 					if (!bDepotFull && !(bSinkWhenCantKeepUp && !Inventory->HasEnoughSpaceForItem(Next)))
 					{
 						break; // Vanilla will collect and upload it.
@@ -226,8 +276,8 @@ namespace SinkingDepot::Overflow
 				return;
 			}
 			// Buffer first: freeing room there may let a waiting belt item fit, so it gets uploaded rather than sunk.
-			int64 Sunk = SinkFullItemsFromInventory(Inventory, Depot, Sink);
-			Sunk += SinkFromBelts(Self, Inventory, Depot, Sink, GRuntime.bSinkWhenUploaderCantKeepUp.load(std::memory_order_relaxed));
+			int64 Sunk = SinkFullItemsFromInventory(Inventory, Sink);
+			Sunk += SinkFromBelts(Self, Inventory, Sink, GRuntime.bSinkWhenUploaderCantKeepUp.load(std::memory_order_relaxed));
 			if (Sunk > 0)
 			{
 				RecordSinking(Self);
@@ -262,6 +312,100 @@ namespace SinkingDepot::Overflow
 		{
 			UE_LOG(LogSinkingDepot, Warning, TEXT("%s has a power connector but no power info; it can't use power"), *Building->GetName());
 		}
+	}
+
+	namespace
+	{
+		/**
+		 * AFGCentralStorageSubsystem::mStoredItems (private, TArray<FItemAmount>), found by reflection once. Null if a game
+		 * update renamed or retyped it; the refresh then falls back to GetNumItemsFromCentralStorage (logged once).
+		 */
+		const TArray<FItemAmount>* StoredItems(const AFGCentralStorageSubsystem* Depot)
+		{
+			static const FArrayProperty* Property = []() -> const FArrayProperty*
+			{
+				const FArrayProperty* Found = FindFProperty<FArrayProperty>(AFGCentralStorageSubsystem::StaticClass(), TEXT("mStoredItems"));
+				const FStructProperty* Inner = Found ? CastField<FStructProperty>(Found->Inner) : nullptr;
+				if (!Inner || Inner->Struct != FItemAmount::StaticStruct())
+				{
+					UE_LOG(LogSinkingDepot, Warning, TEXT("AFGCentralStorageSubsystem::mStoredItems not found as TArray<FItemAmount>; "
+						"the depot count comes from GetNumItemsFromCentralStorage instead (mods that widen it may make the depot look full early)"));
+					return nullptr;
+				}
+				return Found;
+			}();
+			return Property ? Property->ContainerPtrToValuePtr<TArray<FItemAmount>>(Depot) : nullptr;
+		}
+	}
+
+	int32 RefreshItemStates()
+	{
+		check(IsInGameThread());
+		AFGCentralStorageSubsystem* Depot = GRuntime.Depot.load(std::memory_order_acquire);
+		AFGResourceSinkSubsystem* Sink = GRuntime.Sink.load(std::memory_order_acquire);
+		if (!Depot || !Sink)
+		{
+			return 0;
+		}
+		TArray<UClass*> Items;
+		{
+			FReadScopeLock Lock(GItemStatesLock);
+			GItemStates.GetKeys(Items);
+		}
+		if (GHasWanted.exchange(false, std::memory_order_acq_rel))
+		{
+			FScopeLock Lock(&GWantedLock);
+			for (UClass* Wanted : GWanted)
+			{
+				Items.AddUnique(Wanted);
+			}
+			GWanted.Reset();
+		}
+		if (Items.Num() == 0)
+		{
+			return 0;
+		}
+		// The depot's OWN count, read from its stored items (what vanilla's upload decision is based on), not from
+		// GetNumItemsFromCentralStorage: other mods may widen that answer. AnyStorageDepot adds every storage container's
+		// contents to it outside dedicated servers, which would make the depot look full early and sink items it still
+		// had room for. The limit comes from GetCentralStorageItemLimit, so mods that change the limit are respected
+		// (AnyStorageDepot leaves it as is). Everything is asked outside the lock and only on the game thread.
+		const TArray<FItemAmount>* Stored = StoredItems(Depot);
+		TMap<UClass*, int32> Counts;
+		if (Stored)
+		{
+			Counts.Reserve(Stored->Num());
+			for (const FItemAmount& Amount : *Stored)
+			{
+				Counts.FindOrAdd(Amount.ItemClass.Get()) += Amount.Amount;
+			}
+		}
+		TArray<FItemState> States;
+		States.SetNum(Items.Num());
+		for (int32 Index = 0; Index < Items.Num(); ++Index)
+		{
+			const TSubclassOf<UFGItemDescriptor> Item(Items[Index]);
+			States[Index].Num = Stored ? Counts.FindRef(Items[Index]) : Depot->GetNumItemsFromCentralStorage(Item);
+			States[Index].Limit = Depot->GetCentralStorageItemLimit(Item);
+			States[Index].bSinkable = IsSinkable(Sink, Item);
+		}
+		FWriteScopeLock Lock(GItemStatesLock);
+		for (int32 Index = 0; Index < Items.Num(); ++Index)
+		{
+			GItemStates.Add(Items[Index], States[Index]);
+		}
+		return Items.Num();
+	}
+
+	void ClearItemStates()
+	{
+		{
+			FWriteScopeLock Lock(GItemStatesLock);
+			GItemStates.Reset();
+		}
+		FScopeLock Lock(&GWantedLock);
+		GWanted.Reset();
+		GHasWanted.store(false, std::memory_order_release);
 	}
 
 	bool IsBlockedByPower(const AActor* Building)

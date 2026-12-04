@@ -22,6 +22,7 @@
 #include "FGSchematic.h"
 #include "FGSchematicManager.h"
 #include "Subsystem/SubsystemActorManager.h"
+#include "HAL/PlatformTime.h"
 #include "TimerManager.h"
 
 namespace
@@ -70,7 +71,8 @@ ASinkingDepotSubsystem::ASinkingDepotSubsystem()
 {
 	// Replicated only for the grinder windows; everything else here is server-side.
 	ReplicationPolicy = ESubsystemReplicationPolicy::SpawnOnServer_Replicate;
-	PrimaryActorTick.bCanEverTick = false;
+	// Ticks on the server only (enabled in BeginPlay): the per-item states for the factory-tick hook, once a frame.
+	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 	bReplicates = true;
 	bAlwaysRelevant = true;
@@ -248,7 +250,34 @@ void ASinkingDepotSubsystem::BeginPlay()
 	Timers.SetTimerForNextTick(this, &ASinkingDepotSubsystem::OnNextTickAfterBeginPlay);
 	Timers.SetTimer(WatchdogTimer, this, &ASinkingDepotSubsystem::OnWatchdog, WatchdogIntervalSeconds, true);
 	Timers.SetTimer(ActivityTimer, this, &ASinkingDepotSubsystem::UpdateActiveSinkers, ActivityIntervalSeconds, true);
+	SetActorTickEnabled(true);
 	SinkingDepot::Dev::OnWorldReady(GetWorld());
+}
+
+void ASinkingDepotSubsystem::Tick(const float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+#if SINKINGDEPOT_DEV_COMMANDS
+	// Dev builds: what the once-a-frame refresh costs, logged every 30 s.
+	static double Spent = 0.0, LastLog = 0.0;
+	static int64 Frames = 0, Items = 0;
+	const double Start = FPlatformTime::Seconds();
+	Items += SinkingDepot::Overflow::RefreshItemStates();
+	const double Now = FPlatformTime::Seconds();
+	Spent += Now - Start;
+	++Frames;
+	if (Now - LastLog >= 30.0)
+	{
+		UE_LOG(LogSinkingDepot, Log, TEXT("[dev] Item state refresh: %lld frames, %.2f items/frame, %.2f us/frame"),
+			Frames, Frames ? double(Items) / Frames : 0.0, Frames ? Spent * 1e6 / Frames : 0.0);
+		Spent = 0.0;
+		Frames = 0;
+		Items = 0;
+		LastLog = Now;
+	}
+#else
+	SinkingDepot::Overflow::RefreshItemStates();
+#endif
 }
 
 void ASinkingDepotSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -259,6 +288,10 @@ void ASinkingDepotSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 	UnbindDelegates();
 	ClearGameSubsystems();
+	if (HasAuthority())
+	{
+		SinkingDepot::Overflow::ClearItemStates();
+	}
 	Super::EndPlay(EndPlayReason);
 }
 
