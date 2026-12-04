@@ -6,6 +6,10 @@ Changes made after the first public release are listed here.
 
 ### Added
 - A Mod Options setting, "Normal Dimensional Depot Uploaders sink overflow too" (off by default). When it's on, normal Dimensional Depot Uploaders sink their overflow into the AWESOME Sink by the same rules as a Dimensional Sinking Depot, but never need power, and their window gets the AWESOME Sink tab. The Dimensional Sinking Depot is then hidden from the build menu; Sinking Depots you already built keep working. While it's hidden, blueprints containing Sinking Depots can't be placed and the build gun can't sample one. On a dedicated server: `SinkingDepot.Set VanillaUploadersSink on`.
+- Replace a Dimensional Depot Uploader with a Dimensional Sinking Depot in place, or the other way round, with the build gun: aim at the building while holding the key that makes splitters replace in place (snap to guidelines). The buffered items and the belt carry over. As with any upgrade in the game, you pay for the new building and get the old one's cost back; going to a normal uploader also removes the power wires and gives their cable back. Without the key, aiming at the other kind stacks on top as before.
+
+### Fixed
+- On Linux dedicated servers, Dimensional Sinking Depots loaded from a save are now recognised as such, so one painted with the FICSIT default swatch keeps it instead of going back to the mod's white and orange (the Windows side of this was fixed in 0.3.2).
 
 ## 0.3.3
 

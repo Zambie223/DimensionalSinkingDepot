@@ -85,6 +85,8 @@
 #include "FGSaveSystem.h"
 #include "GameFramework/PlayerStart.h"
 #include "Player/SMLRemoteCallObject.h"
+#include "FGDismantleInterface.h"
+#include "SinkingDepotSwapHologram.h"
 
 namespace
 {
@@ -1759,6 +1761,9 @@ namespace
 	 * 5. VanillaUploadersSink, switched through the real settings path: off, V keeps Iron Plate the depot is full of and
 	 *    the Sinking Depot is in the build menu; on (with RequirePower on, in memory), V sinks them without power, gets no
 	 *    grinder state, and the Sinking Depot is hidden from the build menu; off again, it is back.
+	 * 6. Build gun swap with the real build gun: no swap without the guideline-snap modifier; with it, B (wired to a
+	 *    pole) becomes a normal uploader and back, keeping its buffer and belt, losing the wire, with exact costs and
+	 *    refunds (no-cost cheat off).
 	 */
 	struct FRegression
 	{
@@ -1821,6 +1826,314 @@ namespace
 		UE_LOG(LogSinkingDepot, Log, TEXT("[dev] Regression RESULT: %s (%d of %d checks failed)"), GRegression.Failed == 0 && GRegression.Checks > 0 ? TEXT("PASS") : TEXT("FAIL"),
 			GRegression.Failed, GRegression.Checks);
 		After(World, 1.0f, [](UWorld*) { FScreenshotRequest::RequestScreenshot(TEXT("SinkingDepotShowcase_regression_done.png"), false, false); });
+	}
+
+	constexpr const TCHAR* PowerPolePath = TEXT("/Game/FactoryGame/Buildable/Factory/PowerPoleMk1/Build_PowerPoleMk1.Build_PowerPoleMk1_C");
+
+	using FItemCounts = TMap<UClass*, int32>;
+
+	void AddCounts(FItemCounts& Counts, const TArray<FInventoryStack>& Stacks)
+	{
+		for (const FInventoryStack& Stack : Stacks)
+		{
+			if (Stack.HasItems())
+			{
+				Counts.FindOrAdd(Stack.Item.GetItemClass()) += Stack.NumItems;
+			}
+		}
+	}
+
+	void AddRecipeCost(FItemCounts& Counts, UWorld* World, const TSubclassOf<UFGRecipe> Recipe)
+	{
+		for (const FItemAmount& Amount : UFGRecipe::GetIngredients(World, Recipe))
+		{
+			Counts.FindOrAdd(Amount.ItemClass) += Amount.Amount;
+		}
+	}
+
+	FItemCounts CountInventory(UFGInventoryComponent* Inventory)
+	{
+		TArray<FInventoryStack> Stacks;
+		if (Inventory)
+		{
+			Inventory->GetInventoryStacks(Stacks);
+		}
+		FItemCounts Counts;
+		AddCounts(Counts, Stacks);
+		return Counts;
+	}
+
+	FString DescribeCounts(const FItemCounts& Counts)
+	{
+		TArray<FString> Parts;
+		for (const TPair<UClass*, int32>& Pair : Counts)
+		{
+			if (Pair.Value != 0)
+			{
+				Parts.Add(FString::Printf(TEXT("%s x%d"), *GetNameSafe(Pair.Key), Pair.Value));
+			}
+		}
+		Parts.Sort();
+		return Parts.Num() ? FString::Join(Parts, TEXT(", ")) : FString(TEXT("nothing"));
+	}
+
+	bool SameCounts(const FItemCounts& A, const FItemCounts& B)
+	{
+		return DescribeCounts(A) == DescribeCounts(B);
+	}
+
+	/** The building standing on Spot (the swap's result), or null. */
+	AFGCentralStorageContainer* UploaderAt(UWorld* World, const FVector& Spot)
+	{
+		for (TActorIterator<AFGCentralStorageContainer> It(World); It; ++It)
+		{
+			if (IsValid(*It) && FVector::DistSquared(It->GetActorLocation(), Spot) < FMath::Square(10.0))
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	/**
+	 * Step 6 helper: the player's real build gun, holding Recipe, aimed at Target from the side away from its belt.
+	 * bModifier holds the guideline-snap modifier the way the game's input does (SetSnapToGuideLines on the hologram);
+	 * bClick then clicks once. OnDone gets whether the hologram was ours, whether it targeted Target for a swap just
+	 * before the click, and the building standing on Target's spot afterwards.
+	 */
+	void SwapWithBuildGun(UWorld* World, AFGCentralStorageContainer* Target, const TSubclassOf<UFGRecipe> Recipe, const FString Label, const bool bModifier,
+		const bool bClick, TFunction<void(UWorld*, bool, bool, AFGCentralStorageContainer*)> OnDone)
+	{
+		APlayerController* Controller = nullptr;
+		AFGCharacterPlayer* Player = LocalPlayer(World, Controller);
+		UFGFactoryConnectionComponent* Input = Target ? FindInput(Target) : nullptr;
+		if (!Player || !Input)
+		{
+			UE_LOG(LogSinkingDepot, Error, TEXT("[dev] Regression 6 %s: player or target missing"), *Label);
+			OnDone(World, false, false, nullptr);
+			return;
+		}
+		const FVector Centre = Target->GetComponentsBoundingBox(true).GetCenter();
+		const FVector Spot = Target->GetActorLocation();
+		FVector Out = Input->GetComponentLocation() - Centre;
+		Out.Z = 0.0f;
+		Out = Out.GetSafeNormal();
+		const FVector Stand = FindGround(World, Centre - Out * 1100.0f, 3000.0f) + FVector(0, 0, 180.0f);
+		Player->TeleportTo(Stand, (Out).Rotation());
+		Controller->SetControlRotation(Out.Rotation());
+		const TWeakObjectPtr<AFGCentralStorageContainer> WeakTarget(Target);
+		After(World, 1.0f, [Recipe](UWorld* W)
+		{
+			APlayerController* C = nullptr;
+			if (AFGCharacterPlayer* P = LocalPlayer(W, C); P && P->GetBuildGun())
+			{
+				if (!P->IsBuildGunEquipped())
+				{
+					P->ToggleBuildGun();
+				}
+				After(W, 1.0f, [Recipe](UWorld* W2)
+				{
+					APlayerController* C2 = nullptr;
+					if (AFGCharacterPlayer* P2 = LocalPlayer(W2, C2); P2 && P2->GetBuildGun())
+					{
+						P2->GetBuildGun()->GotoBuildState(Recipe);
+					}
+				});
+			}
+		});
+		// Aim, then hold (or release) the modifier; again just before looking, in case the hologram was replaced meanwhile.
+		const auto AimAndModifier = [Centre, bModifier](UWorld* W)
+		{
+			APlayerController* C = nullptr;
+			AFGCharacterPlayer* P = LocalPlayer(W, C);
+			AFGBuildGun* Gun = P ? P->GetBuildGun() : nullptr;
+			UFGBuildGunStateBuild* State = Gun ? Cast<UFGBuildGunStateBuild>(Gun->GetCurrentState()) : nullptr;
+			if (C)
+			{
+				AimAt(C, Centre);
+			}
+			if (AFGHologram* Hologram = State ? State->GetHologram() : nullptr)
+			{
+				Hologram->SetSnapToGuideLines(bModifier);
+			}
+		};
+		After(World, 3.5f, AimAndModifier);
+		After(World, 4.5f, AimAndModifier);
+		After(World, 5.0f, [Label, WeakTarget, bClick, Spot, OnDone](UWorld* W)
+		{
+			APlayerController* C = nullptr;
+			AFGCharacterPlayer* P = LocalPlayer(W, C);
+			AFGBuildGun* Gun = P ? P->GetBuildGun() : nullptr;
+			UFGBuildGunStateBuild* State = Gun ? Cast<UFGBuildGunStateBuild>(Gun->GetCurrentState()) : nullptr;
+			AFGHologram* Hologram = State ? State->GetHologram() : nullptr;
+			const bool bOurs = Hologram && Hologram->IsA<ASinkingDepotSwapHologram>();
+			AActor* Upgrade = Hologram ? Hologram->GetUpgradedActor() : nullptr;
+			const bool bTargeted = Upgrade && Upgrade == WeakTarget.Get();
+			LogBuildGunState(W, Label, TEXT("before the click"));
+			UE_LOG(LogSinkingDepot, Log, TEXT("[dev] Regression 6 %s: hologram %s (ours %d), upgrade target %s"), *Label, *GetNameSafe(Hologram), bOurs, *GetNameSafe(Upgrade));
+			if (bClick && Gun)
+			{
+				Gun->OnPrimaryFirePressed();
+				After(W, 0.15f, [](UWorld* W2)
+				{
+					APlayerController* C2 = nullptr;
+					if (AFGCharacterPlayer* P2 = LocalPlayer(W2, C2); P2 && P2->GetBuildGun())
+					{
+						P2->GetBuildGun()->OnPrimaryFireReleased();
+					}
+				});
+			}
+			After(W, 2.0f, [Label, Spot, bOurs, bTargeted, OnDone](UWorld* W2)
+			{
+				APlayerController* C2 = nullptr;
+				if (AFGCharacterPlayer* P2 = LocalPlayer(W2, C2))
+				{
+					if (P2->IsBuildGunEquipped())
+					{
+						P2->ToggleBuildGun();
+					}
+				}
+				AFGCentralStorageContainer* Now = UploaderAt(W2, Spot);
+				UE_LOG(LogSinkingDepot, Log, TEXT("[dev] Regression 6 %s: now on the spot: %s"), *Label, *GetNameSafe(Now));
+				OnDone(W2, bOurs, bTargeted, Now);
+			});
+		});
+	}
+
+	/**
+	 * Step 6 (0.3.4): the build gun swap, through the real build gun (its own upgrade path: charge, refund, dismantle).
+	 * B, the Sinking Depot from step 4 (belt in, Mercer Spheres in its buffer), gets a built-with recipe and a power
+	 * wire to a new pole, so both refunds are real. The no-cost cheat goes off and the player holds exactly a normal
+	 * uploader's cost. a: the normal uploader's hologram aimed at B without the modifier must not target it. b: with
+	 * it, B becomes a normal uploader in place: buffer and belt moved, wire gone (pole kept), and the player holds the
+	 * Sinking Depot's cost plus the wire's. c: back to a Sinking Depot: the player ends with the normal uploader's cost
+	 * plus the wire's.
+	 */
+	void RegressionSwap(UWorld* World)
+	{
+		AFGCentralStorageContainer* B = nullptr;
+		for (TActorIterator<AFGCentralStorageContainer> It(World); It; ++It)
+		{
+			const UFGFactoryConnectionComponent* In = SinkingDepot::IsSinkingDepot(*It) ? FindInput(*It) : nullptr;
+			if (In && In->IsConnected())
+			{
+				B = *It;
+				break;
+			}
+		}
+		APlayerController* Controller = nullptr;
+		AFGCharacterPlayer* Player = LocalPlayer(World, Controller);
+		const TSubclassOf<UFGRecipe> OurRecipe = LoadClass<UFGRecipe>(nullptr, SinkingDepot::RecipeClassPath);
+		const TSubclassOf<UFGRecipe> VanillaRecipe = LoadClass<UFGRecipe>(nullptr, SinkingDepot::VanillaUploaderRecipePath);
+		const TSubclassOf<UFGRecipe> WireRecipe = LoadClass<UFGRecipe>(nullptr, SinkingDepot::PowerLineRecipePath);
+		UClass* WireClass = LoadClass<AFGBuildableWire>(nullptr, SinkingDepot::PowerLineClassPath);
+		UClass* Mercer = LoadClass<UFGItemDescriptor>(nullptr, MercerSpherePath);
+		AFGBuildableSubsystem* Buildables = AFGBuildableSubsystem::Get(World);
+		if (!B || !Player || !OurRecipe || !VanillaRecipe || !WireRecipe || !WireClass || !Mercer || !Buildables)
+		{
+			GRegression.Check(TEXT("6 setup"), false, FString::Printf(TEXT("B %s, player %d, classes or subsystem missing"), *GetNameSafe(B), Player != nullptr));
+			RegressionFinish(World);
+			return;
+		}
+		B->SetBuiltWithRecipe(OurRecipe);
+		UFGFactoryConnectionComponent* Input = FindInput(B);
+		const FVector Centre = B->GetComponentsBoundingBox(true).GetCenter();
+		FVector Out = Input->GetComponentLocation() - Centre;
+		Out.Z = 0.0f;
+		Out = Out.GetSafeNormal();
+		const FVector Side = FVector::CrossProduct(Out, FVector::UpVector);
+		AFGBuildablePowerPole* Pole = Cast<AFGBuildablePowerPole>(SpawnOnGround(World, LoadClass<AFGBuildable>(nullptr, PowerPolePath), Centre + Side * 900.0f, 0.0f));
+		UFGPowerConnectionComponent* Ours = B->FindComponentByClass<UFGPowerConnectionComponent>();
+		UFGPowerConnectionComponent* PoleConnection = Pole && Pole->GetPowerConnections().Num() > 0 ? Pole->GetPowerConnections()[0] : nullptr;
+		AFGBuildableWire* Wire = nullptr;
+		if (Ours && PoleConnection)
+		{
+			const FTransform WireTransform(Ours->GetComponentLocation());
+			Wire = Cast<AFGBuildableWire>(Buildables->BeginSpawnBuildable(WireClass, WireTransform));
+			if (Wire)
+			{
+				Wire->SetBuiltWithRecipe(WireRecipe);
+				const bool bConnected = Wire->Connect(Ours, PoleConnection);
+				Wire->FinishSpawning(WireTransform);
+				if (!bConnected)
+				{
+					Wire->Destroy();
+					Wire = nullptr;
+				}
+			}
+		}
+		TArray<FInventoryStack> WireRefundStacks;
+		if (Wire)
+		{
+			IFGDismantleInterface::Execute_GetDismantleRefund(Wire, WireRefundStacks, false);
+		}
+		FItemCounts WireRefund;
+		AddCounts(WireRefund, WireRefundStacks);
+		GRegression.Check(TEXT("6 setup: B wired to a pole"), Wire != nullptr && WireRefund.Num() > 0,
+			FString::Printf(TEXT("pole %s, wire %s, its refund %s"), *GetNameSafe(Pole), *GetNameSafe(Wire), *DescribeCounts(WireRefund)));
+
+		// Real costs (step 4's belt build switched the no-cost cheat on); the player holds exactly a normal uploader's cost.
+		if (AFGGameState* State = World->GetGameState<AFGGameState>())
+		{
+			State->SetCheatNoCost(false);
+		}
+		UFGInventoryComponent* Pocket = Player->GetInventory();
+		Pocket->Empty();
+		for (const FItemAmount& Amount : UFGRecipe::GetIngredients(World, VanillaRecipe))
+		{
+			Pocket->AddStack(FInventoryStack(Amount.Amount, Amount.ItemClass), true);
+		}
+		const int32 MercerBefore = B->GetStorageInventory()->GetNumItems(TSubclassOf<UFGItemDescriptor>(Mercer));
+		UE_LOG(LogSinkingDepot, Log, TEXT("[dev] Regression 6: B %s holds %d Mercer Spheres; player holds %s"), *B->GetName(), MercerBefore, *DescribeCounts(CountInventory(Pocket)));
+		const TWeakObjectPtr<AFGCentralStorageContainer> WeakB(B);
+		const TWeakObjectPtr<AFGBuildableWire> WeakWire(Wire);
+		const TWeakObjectPtr<AFGBuildablePowerPole> WeakPole(Pole);
+		const TWeakObjectPtr<UFGFactoryConnectionComponent> WeakBelt(Input->GetConnection());
+
+		// Checks shared by both directions. Expected: what the player must hold afterwards.
+		const auto CheckSwap = [Mercer, MercerBefore, WeakBelt](const TCHAR* Direction, AFGCentralStorageContainer* Now, const bool bRightKind,
+			const bool bOldGone, const bool bTargeted, const FItemCounts& Expected)
+		{
+			GRegression.Check(*FString::Printf(TEXT("6 %s: targeted with the modifier"), Direction), bTargeted, TEXT("hologram upgrade target was the building"));
+			GRegression.Check(*FString::Printf(TEXT("6 %s: replaced in place"), Direction), Now && bRightKind && bOldGone,
+				FString::Printf(TEXT("now %s, old gone %d"), *GetNameSafe(Now), bOldGone));
+			const int32 MercerNow = Now ? Now->GetStorageInventory()->GetNumItems(TSubclassOf<UFGItemDescriptor>(Mercer)) : -1;
+			GRegression.Check(*FString::Printf(TEXT("6 %s: buffer moved"), Direction), MercerNow == MercerBefore,
+				FString::Printf(TEXT("%d of %d Mercer Spheres"), MercerNow, MercerBefore));
+			const UFGFactoryConnectionComponent* NowInput = Now ? FindInput(Now) : nullptr;
+			GRegression.Check(*FString::Printf(TEXT("6 %s: belt moved"), Direction), NowInput && WeakBelt.IsValid() && NowInput->GetConnection() == WeakBelt.Get(),
+				FString::Printf(TEXT("input connected to %s"), NowInput && NowInput->GetConnection() ? *GetNameSafe(NowInput->GetConnection()->GetOwner()) : TEXT("nothing")));
+			APlayerController* C = nullptr;
+			AFGCharacterPlayer* P = Now ? LocalPlayer(Now->GetWorld(), C) : nullptr;
+			const FItemCounts Have = CountInventory(P ? P->GetInventory() : nullptr);
+			GRegression.Check(*FString::Printf(TEXT("6 %s: cost and refund"), Direction), SameCounts(Have, Expected),
+				FString::Printf(TEXT("player holds %s; expected %s"), *DescribeCounts(Have), *DescribeCounts(Expected)));
+		};
+
+		SwapWithBuildGun(World, B, VanillaRecipe, TEXT("6a no modifier"), false, false,
+			[WeakB, WeakWire, WeakPole, OurRecipe, VanillaRecipe, WireRefund, CheckSwap](UWorld* W, const bool bOurHologram, const bool bTargeted, AFGCentralStorageContainer* Now)
+		{
+			GRegression.Check(TEXT("6 the build gun uses the swap hologram"), bOurHologram, TEXT("normal uploader's hologram"));
+			GRegression.Check(TEXT("6 without the modifier: no swap"), !bTargeted && Now && Now == WeakB.Get(), FString::Printf(TEXT("targeted %d, now %s"), bTargeted, *GetNameSafe(Now)));
+			SwapWithBuildGun(W, WeakB.Get(), VanillaRecipe, TEXT("6b to normal"), true, true,
+				[WeakB, WeakWire, WeakPole, OurRecipe, VanillaRecipe, WireRefund, CheckSwap](UWorld* W2, bool, const bool bTargeted2, AFGCentralStorageContainer* V)
+			{
+				FItemCounts Expected = WireRefund;
+				AddRecipeCost(Expected, W2, OurRecipe);
+				CheckSwap(TEXT("to normal"), V, SinkingDepot::IsVanillaUploader(V), !WeakB.IsValid(), bTargeted2, Expected);
+				GRegression.Check(TEXT("6 to normal: wire removed, pole kept"), !WeakWire.IsValid() && WeakPole.IsValid(),
+					FString::Printf(TEXT("wire still there %d, pole still there %d"), WeakWire.IsValid(), WeakPole.IsValid()));
+				const TWeakObjectPtr<AFGCentralStorageContainer> WeakV(V);
+				SwapWithBuildGun(W2, V, OurRecipe, TEXT("6c to Sinking Depot"), true, true,
+					[WeakV, VanillaRecipe, WireRefund, CheckSwap](UWorld* W3, bool, const bool bTargeted3, AFGCentralStorageContainer* D)
+				{
+					FItemCounts Expected3 = WireRefund;
+					AddRecipeCost(Expected3, W3, VanillaRecipe);
+					CheckSwap(TEXT("to Sinking Depot"), D, SinkingDepot::IsSinkingDepot(D), !WeakV.IsValid(), bTargeted3, Expected3);
+					RegressionFinish(W3);
+				});
+			});
+		});
 	}
 
 	/**
@@ -1899,7 +2212,7 @@ namespace
 				const TSubclassOf<UFGRecipe> OurRecipe2 = LoadClass<UFGRecipe>(nullptr, SinkingDepot::RecipeClassPath);
 				GRegression.Check(TEXT("5 setting off again: back in the build menu"), bOriginalVanilla || (Recipes2 && OurRecipe2 && Recipes2->IsRecipeAvailable(OurRecipe2)),
 					FString::Printf(TEXT("recipe available %d (%s)"), Recipes2 && OurRecipe2 && Recipes2->IsRecipeAvailable(OurRecipe2), *BackMessage));
-				RegressionFinish(W2);
+				RegressionSwap(W2);
 			});
 		});
 	}
@@ -1957,6 +2270,45 @@ namespace
 				GRegression.Check(TEXT("4 nothing lost"), Lost == 0, FString::Printf(TEXT("%lld returned or lost after leaving the belt"), Lost));
 				RegressionVanillaSinks(W3);
 			}, true, Rod);
+		});
+	}
+
+	/**
+	 * -SinkingDepotHideCheck (0.3.4, the fixcheck's save/load phase). A session without the depot research (a new one):
+	 * completes the research and switches VanillaUploadersSink on through the settings path (saved to the config file),
+	 * then logs "[dev] HideCheck set". A session that has it (the reloaded autosave): after 20 s, several watchdog rounds
+	 * after the game rebuilt its recipes, logs "[dev] HideCheck after load: ...: PASS|FAIL" (setting on, recipe hidden).
+	 */
+	void HideCheck(UWorld* World)
+	{
+		ASinkingDepotSubsystem* Subsystem = ASinkingDepotSubsystem::Get(World);
+		AFGSchematicManager* Schematics = AFGSchematicManager::Get(World);
+		if (!Subsystem || !Schematics || !Subsystem->GetDepotResearch())
+		{
+			UE_LOG(LogSinkingDepot, Error, TEXT("[dev] HideCheck: subsystem, schematic manager or depot research missing"));
+			return;
+		}
+		if (!Schematics->IsSchematicPurchased(Subsystem->GetDepotResearch()))
+		{
+			Schematics->GiveAccessToSchematic(Subsystem->GetDepotResearch(), nullptr, ESchematicUnlockFlags::BlockTelemetry);
+			After(World, 3.0f, [](UWorld* W)
+			{
+				FString Message;
+				const bool bSet = ASinkingDepotSubsystem::SetBoolSetting(W, SinkingDepot::KeyVanillaUploadersSink, true, Message);
+				const AFGRecipeManager* Recipes = AFGRecipeManager::Get(W);
+				const TSubclassOf<UFGRecipe> Recipe = LoadClass<UFGRecipe>(nullptr, SinkingDepot::RecipeClassPath);
+				UE_LOG(LogSinkingDepot, Log, TEXT("[dev] HideCheck set: %d (%s), in the build menu %d"), bSet, *Message, Recipes && Recipe && Recipes->IsRecipeAvailable(Recipe));
+			});
+			return;
+		}
+		After(World, 20.0f, [](UWorld* W)
+		{
+			const bool bOn = SinkingDepot::Overflow::Runtime().bVanillaUploadersSink.load();
+			const AFGRecipeManager* Recipes = AFGRecipeManager::Get(W);
+			const TSubclassOf<UFGRecipe> Recipe = LoadClass<UFGRecipe>(nullptr, SinkingDepot::RecipeClassPath);
+			const bool bInMenu = !Recipes || !Recipe || Recipes->IsRecipeAvailable(Recipe);
+			UE_LOG(LogSinkingDepot, Log, TEXT("[dev] HideCheck after load: setting %s, in the build menu %s: %s"), bOn ? TEXT("on") : TEXT("off"),
+				bInMenu ? TEXT("yes") : TEXT("no"), bOn && !bInMenu ? TEXT("PASS") : TEXT("FAIL"));
 		});
 	}
 
@@ -3193,6 +3545,11 @@ void SinkingDepot::Dev::OnWorldReady(UWorld* World)
 	{
 		UE_LOG(LogSinkingDepot, Warning, TEXT("[dev] -SinkingDepotRegression: starting in 30 s"));
 		After(World, 30.0f, [](UWorld* W) { Regression(W); });
+	}
+
+	if (World && FParse::Param(FCommandLine::Get(), TEXT("SinkingDepotHideCheck")))
+	{
+		After(World, 10.0f, [](UWorld* W) { HideCheck(W); });
 	}
 
 	if (World && FParse::Param(FCommandLine::Get(), TEXT("SinkingDepotDevBuild")))

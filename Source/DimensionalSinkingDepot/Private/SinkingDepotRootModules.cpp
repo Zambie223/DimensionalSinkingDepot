@@ -7,6 +7,7 @@
 #include "SinkingDepotLog.h"
 #include "SinkingDepotRCO.h"
 #include "SinkingDepotSubsystem.h"
+#include "SinkingDepotSwapHologram.h"
 
 USinkingDepotGameInstanceModule::USinkingDepotGameInstanceModule()
 {
@@ -31,6 +32,14 @@ void USinkingDepotGameInstanceModule::DispatchLifecycleEvent(const ELifecyclePha
 			UE_LOG(LogSinkingDepot, Error, TEXT("Could not load the Mod Configuration %s; the overflow setting stays at its default (on)"), SinkingDepot::ConfigClassPath);
 		}
 	}
+#if !WITH_EDITOR
+	// The build gun swap's hologram, on both buildings. Every machine needs it (clients spawn their own holograms), and
+	// before any world exists. Not in the editor, where it would change the placeholder assets' defaults.
+	if (Phase == ELifecyclePhase::POST_INITIALIZATION)
+	{
+		ASinkingDepotSwapHologram::Install();
+	}
+#endif
 	Super::DispatchLifecycleEvent(Phase);
 }
 

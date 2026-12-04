@@ -25,28 +25,28 @@
 #include "UObject/UnrealType.h"
 #include "UObject/Package.h"
 
-bool SinkingDepot::IsSinkingDepot(const AActor* Actor)
+bool SinkingDepot::IsSinkingDepotClass(const UClass* Class)
 {
-	if (!Actor)
-	{
-		return false;
-	}
 	static const FName ClassName(BuildClassName);
 	static const FName PackageName(BuildPackageName);
-	const UClass* Class = Actor->GetClass();
-	return Class->GetFName() == ClassName && Class->GetPackage()->GetFName() == PackageName;
+	return Class && Class->GetFName() == ClassName && Class->GetPackage()->GetFName() == PackageName;
+}
+
+bool SinkingDepot::IsVanillaUploaderClass(const UClass* Class)
+{
+	static const FName ClassName(VanillaBuildClassName);
+	static const FName PackageName(VanillaBuildPackageName);
+	return Class && Class->GetFName() == ClassName && Class->GetPackage()->GetFName() == PackageName;
+}
+
+bool SinkingDepot::IsSinkingDepot(const AActor* Actor)
+{
+	return Actor && IsSinkingDepotClass(Actor->GetClass());
 }
 
 bool SinkingDepot::IsVanillaUploader(const AActor* Actor)
 {
-	if (!Actor)
-	{
-		return false;
-	}
-	static const FName ClassName(VanillaBuildClassName);
-	static const FName PackageName(VanillaBuildPackageName);
-	const UClass* Class = Actor->GetClass();
-	return Class->GetFName() == ClassName && Class->GetPackage()->GetFName() == PackageName;
+	return Actor && IsVanillaUploaderClass(Actor->GetClass());
 }
 
 namespace SinkingDepot::Overflow

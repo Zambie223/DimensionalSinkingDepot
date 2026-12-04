@@ -39,6 +39,11 @@ In multiplayer, every player and the host or server need the mod, at the same ve
   - A small power connector with an insulator head sticks out of the back of the machine, inside the cage, like the one on a Constructor.
   - It fits anywhere a Dimensional Depot Uploader fits.
   - The white paint is only the default for newly built ones. If you've set your own paint for new buildings, that's used instead, and you can repaint it like any building.
+- **Replacing in place:** with a Dimensional Sinking Depot in the build gun, aim at a Dimensional Depot Uploader while holding the key that makes splitters replace in place (snap to guidelines), and click. It works the other way round too, with a Dimensional Depot Uploader aimed at a Sinking Depot.
+  - The buffered items and the belt carry over. Like any upgrade in the game, you pay for the new building and get the old one's cost back.
+  - Going to a normal uploader removes the Sinking Depot's power wires and gives their cable back.
+  - The new building gets the paint selected in your build gun, like any newly built one.
+  - Without the key, aiming at the other kind stacks on top of it, as before.
 
 ## Settings
 

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+class AFGCentralStorageContainer;
 class UWorld;
 
 /**
@@ -35,4 +36,11 @@ namespace SinkingDepot::Convert
 
 	/** Args are the words after "undo": none (explain) or "confirm". */
 	void RunUndo(UWorld* World, const TArray<FString>& Args, const FCommandNames& Names, const FReporter& Reporter);
+
+	/**
+	 * The build gun swap's part (ASinkingDepotSwapHologram::Construct, server): moves Old's buffered items into New
+	 * slot by slot and moves Old's belt to New's input. Items that don't fit stay in Old, so the game's refund of Old
+	 * gives them to the player. Paint, power wires, the refund and the dismantle are left to the build gun.
+	 */
+	void MoveForSwap(AFGCentralStorageContainer* Old, AFGCentralStorageContainer* New);
 }

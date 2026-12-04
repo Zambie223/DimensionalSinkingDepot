@@ -724,3 +724,47 @@ void SinkingDepot::Convert::RunUndo(UWorld* World, const TArray<FString>& Args, 
 		Subsystem->SetLastConvertResult(Summary);
 	}
 }
+
+void SinkingDepot::Convert::MoveForSwap(AFGCentralStorageContainer* Old, AFGCentralStorageContainer* New)
+{
+	int64 Moved = 0;
+	int64 Left = 0;
+	UFGInventoryComponent* From = Old->GetStorageInventory();
+	UFGInventoryComponent* To = New->GetStorageInventory();
+	for (int32 Index = 0; From && Index < From->GetSizeLinear(); ++Index)
+	{
+		FInventoryStack Stack;
+		if (!From->GetStackFromIndex(Index, Stack) || !Stack.HasItems())
+		{
+			continue;
+		}
+		const int32 Added = To && Index < To->GetSizeLinear() ? To->AddStackToIndex(Index, Stack, true) : 0;
+		if (Added > 0)
+		{
+			From->RemoveFromIndex(Index, Added);
+		}
+		Moved += Added;
+		Left += Stack.NumItems - Added;
+	}
+
+	const TCHAR* BeltResult = TEXT("none");
+	UFGFactoryConnectionComponent* OldInput = FindInput(Old);
+	UFGFactoryConnectionComponent* NewInput = FindInput(New);
+	if (UFGFactoryConnectionComponent* Belt = OldInput ? OldInput->GetConnection() : nullptr)
+	{
+		if (NewInput && !NewInput->IsConnected())
+		{
+			OldInput->ClearConnection();
+			NewInput->SetConnection(Belt);
+			BeltResult = TEXT("moved");
+		}
+		else
+		{
+			// Not expected (the new building's input starts free). The belt stays on Old and is detached when the build
+			// gun dismantles it, as with any dismantle.
+			BeltResult = NewInput ? TEXT("NOT moved: the new input was already connected") : TEXT("NOT moved: the new building has no input");
+		}
+	}
+	UE_LOG(LogSinkingDepot, Log, TEXT("Build gun swap: %s -> %s, %lld item(s) moved, %lld left in the old one for the refund, belt %s"),
+		*Old->GetName(), *New->GetName(), Moved, Left, BeltResult);
+}

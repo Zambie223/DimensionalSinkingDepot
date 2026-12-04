@@ -8,6 +8,7 @@ class AActor;
 class AFGCentralStorageContainer;
 class AFGCentralStorageSubsystem;
 class AFGResourceSinkSubsystem;
+class UClass;
 
 namespace SinkingDepot
 {
@@ -16,6 +17,10 @@ namespace SinkingDepot
 
 	/** True for the vanilla Dimensional Depot Uploader (exact class; subclasses from other mods are not included). */
 	bool IsVanillaUploader(const AActor* Actor);
+
+	/** The same two checks on a class (exact class, by name and package). */
+	bool IsSinkingDepotClass(const UClass* Class);
+	bool IsVanillaUploaderClass(const UClass* Class);
 }
 
 namespace SinkingDepot::Overflow

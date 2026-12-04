@@ -324,6 +324,12 @@ void ASinkingDepotSubsystem::OnWatchdog()
 	{
 		ApplyConfig(TEXT("Config re-registered"));
 	}
+	// Keeps the build menu matching VanillaUploadersSink if the game rebuilds its available recipes (on load, or a
+	// schematic grant). Logs only when it had to change something: "Build menu (watchdog): ...".
+	if (HasAuthority())
+	{
+		ApplyRecipeVisibility(TEXT("watchdog"));
+	}
 }
 
 void ASinkingDepotSubsystem::CacheGameSubsystems()
