@@ -707,20 +707,68 @@ namespace
 			Hologram ? *GetNameSafe(Hologram->GetUpgradedActor()) : TEXT("-"));
 	}
 
+	/** What one ClientSwap saw: at the click (hologram, its upgrade target, the spot's kind) and on the spot 4 s later. */
+	struct FSwapFacts
+	{
+		bool bOurs = false;
+		bool bTargeted = false;
+		bool bWasSinkingDepot = false;
+		FString Hologram;
+		FString UpgradeTarget;
+		AFGCentralStorageContainer* Now = nullptr;
+	};
+
+	bool GunEquipped(UWorld* World)
+	{
+		APlayerController* C = nullptr;
+		const AFGCharacterPlayer* P = LocalPlayer(World, C);
+		return P && P->IsBuildGunEquipped();
+	}
+
+	/**
+	 * Waits until the build gun is (bWant) equipped and still is 0.5 s later. On a client ToggleBuildGun doesn't take effect
+	 * at once: right after an unequip IsBuildGunEquipped() still says 1 (seen in the 0.3.4 hosted run, where the next step
+	 * then skipped equipping and clicked with no gun). Next gets false after 10 s without a settled state.
+	 */
+	void WaitForGun(UWorld* World, const bool bWant, const int32 Polls, TFunction<void(UWorld*, bool)> Next)
+	{
+		if (GunEquipped(World) == bWant)
+		{
+			Then(World, 0.5f, [bWant, Polls, Next](UWorld* W)
+			{
+				if (GunEquipped(W) == bWant)
+				{
+					Next(W, true);
+				}
+				else
+				{
+					WaitForGun(W, bWant, Polls + 3, Next);
+				}
+			});
+			return;
+		}
+		if (Polls >= 40)
+		{
+			Next(World, false);
+			return;
+		}
+		Then(World, 0.25f, [bWant, Polls, Next](UWorld* W) { WaitForGun(W, bWant, Polls + 1, Next); });
+	}
+
 	/**
 	 * The client's real build gun, holding Recipe, aimed at the building on GC.Spot from where the server put the player.
 	 * The modifier goes through the build state's own handler for the snap key (ChangeGuidelineSnapMode, which also tells
-	 * the server). bClick clicks once. OnDone gets whether the hologram was ours, whether it targeted the building for a
-	 * swap just before the click, and what stands on the spot 4 s later (replicated).
+	 * the server). bClick clicks once. OnDone gets what the gun showed just before the click and what stands on the spot
+	 * 4 s later (replicated), after the gun is put away again.
 	 */
 	void ClientSwap(UWorld* World, const TSubclassOf<UFGRecipe> Recipe, const FString Step, const bool bModifier, const bool bClick,
-		TFunction<void(UWorld*, bool, bool, AFGCentralStorageContainer*)> OnDone)
+		TFunction<void(UWorld*, const FSwapFacts&)> OnDone)
 	{
 		AFGCentralStorageContainer* Target = UploaderAt(World, GC.Spot);
 		if (!Target)
 		{
 			Check(FString::Printf(TEXT("C%s target present"), *Step), false, TEXT("nothing on the spot"));
-			OnDone(World, false, false, nullptr);
+			OnDone(World, FSwapFacts());
 			return;
 		}
 		const FVector Centre = Target->GetComponentsBoundingBox(true).GetCenter();
@@ -730,81 +778,110 @@ namespace
 		{
 			P->ToggleBuildGun();
 		}
-		Then(World, 1.0f, [Recipe](UWorld* W)
+		WaitForGun(World, true, 0, [Recipe, Step, Centre, WeakTarget, bModifier, bClick, OnDone](UWorld* W0, const bool bEquipped)
 		{
-			APlayerController* C = nullptr;
-			if (AFGCharacterPlayer* P = LocalPlayer(W, C); P && P->GetBuildGun())
+			if (!bEquipped)
 			{
-				P->GetBuildGun()->GotoBuildState(Recipe);
+				Check(FString::Printf(TEXT("C%s build gun equipped"), *Step), false, TEXT("not equipped (or not settled) 10 s after ToggleBuildGun"));
+				FSwapFacts Facts;
+				Facts.Now = UploaderAt(W0, GC.Spot);
+				Facts.bWasSinkingDepot = Facts.Now && SinkingDepot::IsSinkingDepot(Facts.Now);
+				OnDone(W0, Facts);
+				return;
 			}
-		});
-		// Aim and set the modifier; again just before looking, in case the hologram was replaced meanwhile.
-		const auto AimAndModifier = [Centre, bModifier](UWorld* W)
-		{
-			APlayerController* C = nullptr;
-			LocalPlayer(W, C);
-			if (C)
 			{
-				const FVector Eye = C->PlayerCameraManager ? C->PlayerCameraManager->GetCameraLocation() : C->GetPawn()->GetActorLocation();
-				C->SetControlRotation((Centre - Eye).Rotation());
-			}
-			if (UFGBuildGunStateBuild* State = BuildState(W))
-			{
-				// What the key's handler does (it also tells the server). It returns early when the mode is unchanged, so a
-				// hologram spawned since the first call gets the flag directly too, as the handler would have given it.
-				State->ChangeGuidelineSnapMode(bModifier);
-				if (AFGHologram* Hologram = State->GetHologram())
+				APlayerController* C = nullptr;
+				if (AFGCharacterPlayer* P = LocalPlayer(W0, C); P && P->GetBuildGun())
 				{
-					Hologram->SetSnapToGuideLines(bModifier);
+					P->GetBuildGun()->GotoBuildState(Recipe);
 				}
 			}
-		};
-		Then(World, 3.5f, AimAndModifier);
-		Then(World, 4.5f, AimAndModifier);
-		Then(World, 5.0f, [Step, WeakTarget, bClick, OnDone](UWorld* W)
-		{
-			UFGBuildGunStateBuild* State = BuildState(W);
-			AFGHologram* Hologram = State ? State->GetHologram() : nullptr;
-			const bool bOurs = Hologram && Hologram->IsA<ASinkingDepotSwapHologram>();
-			const bool bTargeted = Hologram && WeakTarget.IsValid() && Hologram->GetUpgradedActor() == WeakTarget.Get();
-			LogGun(W, Step + TEXT(", before the click"));
-			APlayerController* C = nullptr;
-			AFGCharacterPlayer* P = LocalPlayer(W, C);
-			if (bClick && P && P->GetBuildGun())
+			// Aim and set the modifier; again just before looking, in case the hologram was replaced meanwhile.
+			const auto AimAndModifier = [Centre, bModifier](UWorld* W)
 			{
-				P->GetBuildGun()->OnPrimaryFirePressed();
-				Then(W, 0.15f, [](UWorld* W2)
+				APlayerController* C = nullptr;
+				LocalPlayer(W, C);
+				if (C)
 				{
-					APlayerController* C2 = nullptr;
-					if (AFGCharacterPlayer* P2 = LocalPlayer(W2, C2); P2 && P2->GetBuildGun())
+					const FVector Eye = C->PlayerCameraManager ? C->PlayerCameraManager->GetCameraLocation() : C->GetPawn()->GetActorLocation();
+					C->SetControlRotation((Centre - Eye).Rotation());
+				}
+				if (UFGBuildGunStateBuild* State = BuildState(W))
+				{
+					// What the key's handler does (it also tells the server). It returns early when the mode is unchanged, so a
+					// hologram spawned since the first call gets the flag directly too, as the handler would have given it.
+					State->ChangeGuidelineSnapMode(bModifier);
+					if (AFGHologram* Hologram = State->GetHologram())
 					{
-						P2->GetBuildGun()->OnPrimaryFireReleased();
+						Hologram->SetSnapToGuideLines(bModifier);
 					}
-				});
-			}
-			Then(W, 4.0f, [Step, bOurs, bTargeted, OnDone](UWorld* W2)
+				}
+			};
+			Then(W0, 2.5f, AimAndModifier);
+			Then(W0, 3.5f, AimAndModifier);
+			Then(W0, 4.0f, [Step, WeakTarget, bClick, OnDone](UWorld* W)
 			{
-				if (UFGBuildGunStateBuild* State2 = BuildState(W2))
+				UFGBuildGunStateBuild* State = BuildState(W);
+				AFGHologram* Hologram = State ? State->GetHologram() : nullptr;
+				FSwapFacts Facts;
+				Facts.bOurs = Hologram && Hologram->IsA<ASinkingDepotSwapHologram>();
+				Facts.bTargeted = Hologram && WeakTarget.IsValid() && Hologram->GetUpgradedActor() == WeakTarget.Get();
+				Facts.bWasSinkingDepot = WeakTarget.IsValid() && SinkingDepot::IsSinkingDepot(WeakTarget.Get());
+				Facts.Hologram = Hologram ? Hologram->GetClass()->GetName() : TEXT("none");
+				Facts.UpgradeTarget = Hologram ? GetNameSafe(Hologram->GetUpgradedActor()) : TEXT("-");
+				LogGun(W, Step + TEXT(", before the click"));
+				APlayerController* C = nullptr;
+				AFGCharacterPlayer* P = LocalPlayer(W, C);
+				if (bClick && P && P->GetBuildGun())
 				{
-					State2->ChangeGuidelineSnapMode(false); // the key goes up
+					P->GetBuildGun()->OnPrimaryFirePressed();
+					Then(W, 0.15f, [](UWorld* W2)
+					{
+						APlayerController* C2 = nullptr;
+						if (AFGCharacterPlayer* P2 = LocalPlayer(W2, C2); P2 && P2->GetBuildGun())
+						{
+							P2->GetBuildGun()->OnPrimaryFireReleased();
+						}
+					});
 				}
-				APlayerController* C2 = nullptr;
-				if (AFGCharacterPlayer* P2 = LocalPlayer(W2, C2); P2 && P2->IsBuildGunEquipped())
+				Then(W, 4.0f, [Step, Facts, OnDone](UWorld* W2)
 				{
-					P2->ToggleBuildGun();
-				}
-				AFGCentralStorageContainer* Now = UploaderAt(W2, GC.Spot);
-				UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] client %s: now on the spot: %s (%s)"), *Step, *GetNameSafe(Now), Kind(Now));
-				OnDone(W2, bOurs, bTargeted, Now);
+					if (UFGBuildGunStateBuild* State2 = BuildState(W2))
+					{
+						State2->ChangeGuidelineSnapMode(false); // the key goes up
+					}
+					APlayerController* C2 = nullptr;
+					if (AFGCharacterPlayer* P2 = LocalPlayer(W2, C2); P2 && P2->IsBuildGunEquipped())
+					{
+						P2->ToggleBuildGun();
+					}
+					// The next step starts from a settled, put-away gun.
+					WaitForGun(W2, false, 0, [Step, Facts, OnDone](UWorld* W3, const bool bPutAway)
+					{
+						if (!bPutAway)
+						{
+							Check(FString::Printf(TEXT("C%s build gun put away"), *Step), false, TEXT("still equipped (or not settled) 10 s after ToggleBuildGun"));
+						}
+						FSwapFacts Done = Facts;
+						Done.Now = UploaderAt(W3, GC.Spot);
+						UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] client %s: now on the spot: %s (%s)"), *Step, *GetNameSafe(Done.Now), Kind(Done.Now));
+						OnDone(W3, Done);
+					});
+				});
 			});
 		});
 	}
 
-	void ClientCheckSwap(const FString& Step, const bool bTargeted, AFGCentralStorageContainer* Now, const bool bWantSinkingDepot)
+	void ClientCheckSwap(const FString& Step, const FSwapFacts& Facts, const bool bWantSinkingDepot)
 	{
-		Check(FString::Printf(TEXT("C%s: targeted with the modifier"), *Step), bTargeted, TEXT("the client's hologram named the building as its upgrade target"));
-		Check(FString::Printf(TEXT("C%s: replaced in place (as this client sees it)"), *Step), Now && SinkingDepot::IsSinkingDepot(Now) == bWantSinkingDepot,
-			FString::Printf(TEXT("on the spot: %s (%s), %s"), *GetNameSafe(Now), Kind(Now), Now ? *CountUploaders(Now->GetWorld()) : TEXT("-")));
+		Check(FString::Printf(TEXT("C%s: targeted with the modifier"), *Step), Facts.bTargeted,
+			FString::Printf(TEXT("hologram %s, its upgrade target %s"), *Facts.Hologram, *Facts.UpgradeTarget));
+		// The kind must have changed: the spot held the other kind at the click and holds the wanted kind now.
+		AFGCentralStorageContainer* Now = Facts.Now;
+		Check(FString::Printf(TEXT("C%s: replaced in place (as this client sees it)"), *Step),
+			Now && SinkingDepot::IsSinkingDepot(Now) == bWantSinkingDepot && Facts.bWasSinkingDepot != bWantSinkingDepot,
+			FString::Printf(TEXT("at the click: %s; now on the spot: %s (%s), %s"), Facts.bWasSinkingDepot ? TEXT("Sinking Depot") : TEXT("normal uploader"),
+				*GetNameSafe(Now), Kind(Now), Now ? *CountUploaders(Now->GetWorld()) : TEXT("-")));
 	}
 
 	void ClientWaitForSetting(UWorld* World, const bool bWanted, const int32 Polls, TFunction<void(UWorld*, bool)> Next)
@@ -838,9 +915,9 @@ namespace
 
 	void ClientSwapWhileHidden(UWorld* World)
 	{
-		ClientSwap(World, NormalRecipe(), TEXT("5 to normal while hidden"), true, true, [](UWorld* W, bool, const bool bTargeted, AFGCentralStorageContainer* Now)
+		ClientSwap(World, NormalRecipe(), TEXT("5 to normal while hidden"), true, true, [](UWorld* W, const FSwapFacts& Facts)
 		{
-			ClientCheckSwap(TEXT("5 to normal while hidden"), bTargeted, Now, false);
+			ClientCheckSwap(TEXT("5 to normal while hidden"), Facts, false);
 			Shot(W, TEXT("5_hidden_swap"));
 			ClientEnd(W);
 		});
@@ -918,18 +995,18 @@ namespace
 
 	void ClientSwaps(UWorld* World)
 	{
-		ClientSwap(World, NormalRecipe(), TEXT("1a no modifier"), false, false, [](UWorld* W, const bool bOurs, const bool bTargeted, AFGCentralStorageContainer* Now)
+		ClientSwap(World, NormalRecipe(), TEXT("1a no modifier"), false, false, [](UWorld* W, const FSwapFacts& Facts)
 		{
-			Check(TEXT("C1a this client's build gun uses the swap hologram"), bOurs, TEXT("normal uploader's hologram"));
-			Check(TEXT("C1a without the modifier: no swap"), !bTargeted && Now && SinkingDepot::IsSinkingDepot(Now),
-				FString::Printf(TEXT("targeted %d, on the spot %s (%s)"), bTargeted, *GetNameSafe(Now), Kind(Now)));
-			ClientSwap(W, NormalRecipe(), TEXT("1b to normal"), true, true, [](UWorld* W2, bool, const bool bTargeted2, AFGCentralStorageContainer* Now2)
+			Check(TEXT("C1a this client's build gun uses the swap hologram"), Facts.bOurs, FString::Printf(TEXT("hologram %s"), *Facts.Hologram));
+			Check(TEXT("C1a without the modifier: no swap"), !Facts.bTargeted && Facts.Now && SinkingDepot::IsSinkingDepot(Facts.Now),
+				FString::Printf(TEXT("targeted %d (upgrade target %s), on the spot %s (%s)"), Facts.bTargeted, *Facts.UpgradeTarget, *GetNameSafe(Facts.Now), Kind(Facts.Now)));
+			ClientSwap(W, NormalRecipe(), TEXT("1b to normal"), true, true, [](UWorld* W2, const FSwapFacts& Facts2)
 			{
-				ClientCheckSwap(TEXT("1b to normal"), bTargeted2, Now2, false);
+				ClientCheckSwap(TEXT("1b to normal"), Facts2, false);
 				Shot(W2, TEXT("1_to_normal"));
-				ClientSwap(W2, OurRecipe(), TEXT("2 to Sinking Depot"), true, true, [](UWorld* W3, bool, const bool bTargeted3, AFGCentralStorageContainer* Now3)
+				ClientSwap(W2, OurRecipe(), TEXT("2 to Sinking Depot"), true, true, [](UWorld* W3, const FSwapFacts& Facts3)
 				{
-					ClientCheckSwap(TEXT("2 to Sinking Depot"), bTargeted3, Now3, true);
+					ClientCheckSwap(TEXT("2 to Sinking Depot"), Facts3, true);
 					Shot(W3, TEXT("2_to_sinking_depot"));
 					Then(W3, 2.0f, ClientOwnSetting);
 				});
