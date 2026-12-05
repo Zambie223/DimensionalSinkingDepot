@@ -1149,6 +1149,40 @@ void SinkingDepot::Dev::TabLab(UWorld* World)
 	SinkingDepot::SinkTabCheck::Then(World, 35.0f, [](UWorld* W) { SinkingDepot::SinkTabCheck::StartLab(W); });
 }
 
+void SinkingDepot::Dev::PrintThroughPanel(UWorld* World, AFGBuildable* Building, TFunction<void(UWorld*, const FPrintFacts&)> Done)
+{
+	namespace S = SinkingDepot::SinkTabCheck;
+	S::GOurs = Building;
+	S::GTarget = nullptr;
+	S::Open(World, Building);
+	const TSharedRef<FPrintFacts> Facts = MakeShared<FPrintFacts>();
+	S::Then(World, 3.0f, [Facts, Done](UWorld* W)
+	{
+		Facts->Tabs = S::TabCount(S::WindowOf(S::OpenWidgetFor(W, S::GOurs.Get())));
+		S::ClickTab(W, 1);
+		S::Then(W, 1.5f, [Facts, Done](UWorld* W2)
+		{
+			Facts->bSinkTabShown = S::Shown(S::PanelOf(S::WindowOf(S::OpenWidgetFor(W2, S::GOurs.Get()))));
+			const UTextBlock* Coupons = Cast<UTextBlock>(S::PanelWidget(W2, TEXT("CouponsText")));
+			Facts->CouponsText = Coupons ? Coupons->GetText().ToString() : TEXT("(no coupons text)");
+			S::ClickPrint(W2);
+			S::Then(W2, 3.0f, [Facts, Done](UWorld* W3)
+			{
+				const AFGResourceSinkSubsystem* Sink = AFGResourceSinkSubsystem::Get(W3);
+				Facts->Inventory = S::CouponsInInventory(W3);
+				Facts->Available = Sink ? Sink->GetNumCoupons() : -1;
+				Facts->Status = S::StatusText(W3);
+				S::Shot(TEXT("netswap_printed"));
+				S::Then(W3, 0.5f, [Facts, Done](UWorld* W4)
+				{
+					S::Close(W4, S::GOurs.Get());
+					Done(W4, *Facts);
+				});
+			});
+		});
+	});
+}
+
 void SinkingDepot::Dev::SinkTabNetServer(UWorld* World)
 {
 	if (!World || World->GetNetMode() == NM_Standalone || World->GetNetMode() == NM_Client)

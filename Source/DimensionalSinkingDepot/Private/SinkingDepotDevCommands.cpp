@@ -31,6 +31,8 @@
 #include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
 #include "InputAction.h"
+#include "InputMappingContext.h"
+#include "Components/TextBlock.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Widgets/SViewport.h"
@@ -3525,11 +3527,250 @@ namespace
 	}
 }
 
+namespace
+{
+	// ---- -SinkingDepotModOptionsShot (single player): the keys the game maps to the build gun's snap-to-guidelines
+	// action (the modifier the swap uses), then Pause > Mods for the mod page screenshot. Shots are
+	// SinkingDepotShowcase_screen_<name>.png; "[screens] done" is the marker the launcher waits for.
+
+	constexpr const TCHAR* SnapActionName = TEXT("IA_SnapToGuidelines");
+	const TCHAR* const SnapContextPaths[] = {
+		TEXT("/Game/FactoryGame/Inputs/Equipment/Buildgun/Build/MC_BuildGunBuild.MC_BuildGunBuild"),
+		TEXT("/Game/FactoryGame/Inputs/Equipment/Buildgun/Build/MC_BuildGunHologram.MC_BuildGunHologram"),
+		TEXT("/Game/FactoryGame/Inputs/Equipment/Buildgun/MC_Buildgun.MC_Buildgun"),
+	};
+
+	FString DescribeSnapKeys(const TArray<FEnhancedActionKeyMapping>& Mappings)
+	{
+		TArray<FString> Keys;
+		for (const FEnhancedActionKeyMapping& Mapping : Mappings)
+		{
+			if (Mapping.Action && Mapping.Action->GetFName() == SnapActionName)
+			{
+				Keys.Add(FString::Printf(TEXT("%s (\"%s\")"), *Mapping.Key.ToString(), *Mapping.Key.GetDisplayName().ToString()));
+			}
+		}
+		return Keys.Num() ? FString::Join(Keys, TEXT(", ")) : FString(TEXT("none"));
+	}
+
+	/** Logs every loaded mapping context that maps the snap action (the shipped defaults) and the player's live mappings. */
+	void LogSnapKeys(UWorld* World, const TCHAR* When)
+	{
+		for (const TCHAR* Path : SnapContextPaths)
+		{
+			LoadObject<UInputMappingContext>(nullptr, Path);
+		}
+		int32 Contexts = 0;
+		for (TObjectIterator<UInputMappingContext> It; It; ++It)
+		{
+			const FString Keys = DescribeSnapKeys(It->GetMappings());
+			if (Keys != TEXT("none"))
+			{
+				++Contexts;
+				UE_LOG(LogSinkingDepot, Log, TEXT("[keys] %s: mapping context %s maps %s to %s"), When, *It->GetPathName(), SnapActionName, *Keys);
+			}
+		}
+		APlayerController* Controller = World->GetFirstPlayerController();
+		const UEnhancedPlayerInput* PlayerInput = Controller ? Cast<UEnhancedPlayerInput>(Controller->PlayerInput) : nullptr;
+		UE_LOG(LogSinkingDepot, Log, TEXT("[keys] %s: %d mapping context(s) map it; the player's live mappings map %s to %s"), When, Contexts, SnapActionName,
+			PlayerInput ? *DescribeSnapKeys(PlayerInput->GetEnhancedActionMappings()) : TEXT("(no player input)"));
+	}
+
+	void ScreenShot(const FString& Name, const bool bUI)
+	{
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("SinkingDepotShowcase_screen_%s.png"), *Name), bUI, false);
+		UE_LOG(LogSinkingDepot, Log, TEXT("[screens] shot %s (UI %d)"), *Name, bUI);
+	}
+
+	/** The first visible text block reading Text (case-insensitive, or containing it if bContains); logs every visible text. */
+	UTextBlock* ScreenFindText(UWorld* World, const FString& Text, const TCHAR* Step, const bool bContains = false)
+	{
+		UTextBlock* Found = nullptr;
+		FString All;
+		for (TObjectIterator<UTextBlock> It; It; ++It)
+		{
+			UTextBlock* Block = *It;
+			if (Block->GetWorld() != World || !Block->IsVisible() || !Block->GetCachedWidget().IsValid())
+			{
+				continue;
+			}
+			const FVector2D Size = Block->GetCachedGeometry().GetLocalSize();
+			const FString Value = Block->GetText().ToString().TrimStartAndEnd();
+			if (Size.X < 1.0 || Size.Y < 1.0 || Value.IsEmpty())
+			{
+				continue;
+			}
+			if (All.Len() < 4000)
+			{
+				All += TEXT(" | ") + Value.Left(60);
+			}
+			const bool bMatch = bContains ? Value.Contains(Text, ESearchCase::IgnoreCase) : Value.Equals(Text, ESearchCase::IgnoreCase);
+			if (!Found && !Text.IsEmpty() && bMatch)
+			{
+				Found = Block;
+			}
+		}
+		UE_LOG(LogSinkingDepot, Log, TEXT("[screens] %s: visible texts%s"), Step, *All);
+		return Found;
+	}
+
+	/** A pointer move (with a real distance, so the game counts it as the mouse) onto At, then a left click 0.3 s later. */
+	void ScreenClick(UWorld* World, const FVector2D& At)
+	{
+		auto Send = [](const FVector2D& Where, const FVector2D& From, const bool bClick)
+		{
+			FSlateApplication& Slate = FSlateApplication::Get();
+			const bool bOld = Slate.GetHandleDeviceInputWhenApplicationNotActive();
+			Slate.SetHandleDeviceInputWhenApplicationNotActive(true);
+			const FModifierKeysState NoModifiers;
+			const TSet<FKey> NoButtons;
+			const TSet<FKey> LeftDown = {EKeys::LeftMouseButton};
+			Slate.ProcessMouseMoveEvent(FPointerEvent(0, 0, Where, From, NoButtons, EKeys::Invalid, 0.0f, NoModifiers));
+			if (bClick)
+			{
+				Slate.ProcessMouseButtonDownEvent(nullptr, FPointerEvent(0, 0, Where, Where, LeftDown, EKeys::LeftMouseButton, 0.0f, NoModifiers));
+				Slate.ProcessMouseButtonUpEvent(FPointerEvent(0, 0, Where, Where, NoButtons, EKeys::LeftMouseButton, 0.0f, NoModifiers));
+			}
+			Slate.SetHandleDeviceInputWhenApplicationNotActive(bOld);
+		};
+		if (!FSlateApplication::IsInitialized())
+		{
+			return;
+		}
+		Send(At, At - FVector2D(30.0, 20.0), false);
+		After(World, 0.3f, [Send, At](UWorld*) { Send(At, At, true); });
+	}
+
+	bool ScreenClickText(UWorld* World, const FString& Text, const TCHAR* Step)
+	{
+		UTextBlock* Block = ScreenFindText(World, Text, Step);
+		if (!Block)
+		{
+			UE_LOG(LogSinkingDepot, Log, TEXT("[screens] %s: no visible text '%s'"), Step, *Text);
+			return false;
+		}
+		const FSlateRect Rect = Block->GetCachedGeometry().GetLayoutBoundingRect();
+		const FVector2D Middle((Rect.Left + Rect.Right) * 0.5, (Rect.Top + Rect.Bottom) * 0.5);
+		UE_LOG(LogSinkingDepot, Log, TEXT("[screens] %s: clicking '%s' at %s"), Step, *Text, *Middle.ToString());
+		ScreenClick(World, Middle);
+		return true;
+	}
+
+	/** Pause > Mods (SML opens on the first mod in its list with its settings), with retries; then the shot. */
+	void ModOptionsOpen(UWorld* World, const int32 Try)
+	{
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().SetAllUserFocusToGameViewport();
+		}
+		SlateKey(EKeys::Escape);
+		After(World, 3.0f, [Try](UWorld* W)
+		{
+			if (!ScreenFindText(W, TEXT("Mods"), TEXT("pause menu after Slate Escape")))
+			{
+				InjectActionsForKey(W, EKeys::Escape);
+			}
+			After(W, 3.0f, [Try](UWorld* W2)
+			{
+				ScreenClickText(W2, TEXT("Mods"), TEXT("pause menu"));
+				After(W2, 5.0f, [Try](UWorld* W3)
+				{
+					const TCHAR* const Names[] = {
+						TEXT("Sink overflow even if the Depot has free space"),
+						TEXT("Require power to sink"),
+						TEXT("Normal Dimensional Depot Uploaders sink overflow too"),
+					};
+					int32 Shown = 0;
+					for (const TCHAR* Name : Names)
+					{
+						Shown += ScreenFindText(W3, Name, TEXT("mod options"), true) ? 1 : 0;
+					}
+					if (Shown < 3 && Try < 3)
+					{
+						UE_LOG(LogSinkingDepot, Log, TEXT("[screens] mod options try %d: %d of 3 settings visible; closing and trying again"), Try, Shown);
+						if (FSlateApplication::IsInitialized())
+						{
+							FSlateApplication::Get().SetAllUserFocusToGameViewport();
+						}
+						SlateKey(EKeys::Escape);
+						After(W3, 2.0f, [Try](UWorld* W4)
+						{
+							SlateKey(EKeys::Escape);
+							After(W4, 3.0f, [Try](UWorld* W5) { ModOptionsOpen(W5, Try + 1); });
+						});
+						return;
+					}
+					UE_LOG(LogSinkingDepot, Log, TEXT("[screens] CHECK all three settings visible: %s (%d of 3, try %d)"), Shown == 3 ? TEXT("PASS") : TEXT("FAIL"), Shown, Try);
+					ScreenShot(TEXT("5_modoptions"), true);
+					After(W3, 2.0f, [](UWorld*)
+					{
+						ScreenShot(TEXT("done"), true);
+						UE_LOG(LogSinkingDepot, Log, TEXT("[screens] done"));
+					});
+				});
+			});
+		});
+	}
+
+	void ModOptionsKeys(UWorld* World)
+	{
+		APlayerController* Controller = nullptr;
+		AFGCharacterPlayer* Player = LocalPlayer(World, Controller);
+		ASinkingDepotSubsystem* Subsystem = ASinkingDepotSubsystem::Get(World);
+		AFGSchematicManager* Schematics = AFGSchematicManager::Get(World);
+		if (AFGTutorialIntroManager* Tutorial = AFGTutorialIntroManager::Get(World); Tutorial && !Tutorial->GetIsTutorialCompleted())
+		{
+			Tutorial->SkipOnboarding();
+		}
+		if (Subsystem && Schematics)
+		{
+			Schematics->GiveAccessToSchematic(Subsystem->GetDepotResearch(), nullptr, ESchematicUnlockFlags::BlockTelemetry);
+		}
+		LogSnapKeys(World, TEXT("before the build gun"));
+		if (Player && Player->GetBuildGun() && !Player->IsBuildGunEquipped())
+		{
+			Player->ToggleBuildGun();
+		}
+		After(World, 1.5f, [](UWorld* W)
+		{
+			APlayerController* C = nullptr;
+			if (AFGCharacterPlayer* P = LocalPlayer(W, C); P && P->GetBuildGun())
+			{
+				P->GetBuildGun()->GotoBuildState(LoadClass<UFGRecipe>(nullptr, SinkingDepot::VanillaUploaderRecipePath));
+			}
+			After(W, 3.0f, [](UWorld* W2)
+			{
+				LogSnapKeys(W2, TEXT("build gun in build mode"));
+				APlayerController* C2 = nullptr;
+				if (AFGCharacterPlayer* P2 = LocalPlayer(W2, C2); P2 && P2->IsBuildGunEquipped())
+				{
+					P2->ToggleBuildGun();
+				}
+				After(W2, 3.0f, [](UWorld* W3) { ModOptionsOpen(W3, 1); });
+			});
+		});
+	}
+}
+
+void SinkingDepot::Dev::ModOptionsShot(UWorld* World)
+{
+	if (!World || World->GetNetMode() == NM_DedicatedServer || World->GetNetMode() == NM_Client)
+	{
+		return;
+	}
+	UE_LOG(LogSinkingDepot, Warning, TEXT("[dev] -SinkingDepotModOptionsShot: starts in 40 s"));
+	After(World, 40.0f, ModOptionsKeys);
+}
+
 void SinkingDepot::Dev::OnClientWorldReady(UWorld* World)
 {
 	if (World)
 	{
 		ConvertClientWorldReady(World);
+	}
+	if (World && FParse::Param(FCommandLine::Get(), TEXT("SinkingDepotNetSwapClient")))
+	{
+		NetSwapClient(World);
 	}
 	if (World && FParse::Param(FCommandLine::Get(), TEXT("SinkingDepotSinkTabClient")))
 	{
@@ -3567,6 +3808,14 @@ void SinkingDepot::Dev::OnWorldReady(UWorld* World)
 	if (World && FParse::Param(FCommandLine::Get(), TEXT("SinkingDepotSinkTabServer")))
 	{
 		SinkTabNetServer(World);
+	}
+	if (World && FParse::Param(FCommandLine::Get(), TEXT("SinkingDepotNetSwapServer")))
+	{
+		NetSwapServer(World);
+	}
+	if (World && FParse::Param(FCommandLine::Get(), TEXT("SinkingDepotModOptionsShot")))
+	{
+		ModOptionsShot(World);
 	}
 	if (World && FParse::Param(FCommandLine::Get(), TEXT("SinkingDepotTabLab")))
 	{
