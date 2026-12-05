@@ -1030,40 +1030,71 @@ namespace
 		return true;
 	}
 
+	/** ClientWait polls every 3 s and gives up after 100 polls (5 min), well inside the run scripts' 1200 s wait. */
+	constexpr float ClientWaitPollSeconds = 3.0f;
+	constexpr int32 ClientWaitMaxPolls = 100;
+
 	void ClientWait(UWorld* World, const int32 Polls)
 	{
 		APlayerController* Controller = nullptr;
 		AFGCharacterPlayer* Player = LocalPlayer(World, Controller);
+		// The nearest of each kind, anywhere: the test world has one of each (the server builds them). No radius: in the 0.3.4
+		// hosted run of 05f C0 measured the Sinking Depot at 26 m, the server's spawn offset from the client's position
+		// before the teleport, so the teleport may not reach the client, and the normal uploader was already 38 m away.
 		AFGCentralStorageContainer* Ours = nullptr;
 		AFGCentralStorageContainer* Normal = nullptr;
+		float OursDist = -1.0f;
+		float NormalDist = -1.0f;
+		int32 NumOurs = 0;
+		int32 NumNormal = 0;
 		if (Player)
 		{
+			const FVector Here = Player->GetActorLocation();
 			for (TActorIterator<AFGCentralStorageContainer> It(World); It; ++It)
 			{
-				if (!IsValid(*It) || FVector::Dist(It->GetActorLocation(), Player->GetActorLocation()) > 4000.0f)
+				if (!IsValid(*It))
 				{
 					continue;
 				}
-				AFGCentralStorageContainer*& Slot = SinkingDepot::IsSinkingDepot(*It) ? Ours : Normal;
-				Slot = Slot ? Slot : *It;
+				const bool bOurs = SinkingDepot::IsSinkingDepot(*It);
+				AFGCentralStorageContainer*& Slot = bOurs ? Ours : Normal;
+				float& SlotDist = bOurs ? OursDist : NormalDist;
+				++(bOurs ? NumOurs : NumNormal);
+				const float Dist = FVector::Dist(It->GetActorLocation(), Here) / 100.0f;
+				if (!Slot || Dist < SlotDist)
+				{
+					Slot = *It;
+					SlotDist = Dist;
+				}
 			}
 		}
 		const ASinkingDepotSubsystem* Subsystem = ASinkingDepotSubsystem::Get(World);
-		const bool bReady = Player && Ours && Normal && Subsystem && HasItems(Player->GetInventory(), NormalRecipe(), World)
-			&& RecipeAvailable(World, OurRecipe()) && RecipeAvailable(World, NormalRecipe());
+		const bool bHasItems = Player && HasItems(Player->GetInventory(), NormalRecipe(), World);
+		const bool bOurRecipe = RecipeAvailable(World, OurRecipe());
+		const bool bNormalRecipe = RecipeAvailable(World, NormalRecipe());
+		const bool bReady = Player && Ours && Normal && Subsystem && bHasItems && bOurRecipe && bNormalRecipe;
+		const auto Parts = [&]()
+		{
+			return FString::Printf(TEXT("player %s at %s, Sinking Depot %s at %.0f m (%d in the world), normal uploader %s at %.0f m (%d), subsystem %d, holds a normal uploader's cost %d, recipes %d/%d"),
+				*GetNameSafe(Player), Player ? *Player->GetActorLocation().ToCompactString() : TEXT("-"), *GetNameSafe(Ours), OursDist, NumOurs,
+				*GetNameSafe(Normal), NormalDist, NumNormal, Subsystem != nullptr, bHasItems, bOurRecipe, bNormalRecipe);
+		};
 		if (!bReady)
 		{
-			if (Polls < 300)
+			if (Polls % 10 == 0)
 			{
-				Then(World, 3.0f, [Polls](UWorld* W) { ClientWait(W, Polls + 1); });
+				UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] client waiting (poll %d of %d): %s"), Polls, ClientWaitMaxPolls, *Parts());
+			}
+			if (Polls < ClientWaitMaxPolls)
+			{
+				Then(World, ClientWaitPollSeconds, [Polls](UWorld* W) { ClientWait(W, Polls + 1); });
 				return;
 			}
-			Check(TEXT("C0 setup"), false, FString::Printf(TEXT("player %d, Sinking Depot %s, normal uploader %s, subsystem %d, holds a normal uploader's cost %d, recipes %d/%d"),
-				Player != nullptr, *GetNameSafe(Ours), *GetNameSafe(Normal), Subsystem != nullptr, Player && HasItems(Player->GetInventory(), NormalRecipe(), World),
-				RecipeAvailable(World, OurRecipe()), RecipeAvailable(World, NormalRecipe())));
+			Check(TEXT("C0 setup"), false, FString::Printf(TEXT("not ready after %.0f s: %s"), ClientWaitMaxPolls * ClientWaitPollSeconds, *Parts()));
 			Finish(World);
 			return;
 		}
+		UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] client ready (poll %d): %s"), Polls, *Parts());
 		GC.Spot = Ours->GetActorLocation();
 		GC.Normal = Normal;
 		LogSinkingDepot.SetVerbosity(ELogVerbosity::Verbose);
