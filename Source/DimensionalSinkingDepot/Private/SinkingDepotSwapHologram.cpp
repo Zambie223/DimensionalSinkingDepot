@@ -1,7 +1,12 @@
 #include "SinkingDepotSwapHologram.h"
 
 #include "Buildables/FGBuildable.h"
+#include "Buildables/FGBuildableWire.h"
 #include "Buildables/FGCentralStorageContainer.h"
+#include "FGCircuitConnectionComponent.h"
+#include "FGDismantleInterface.h"
+#include "FGGameState.h"
+#include "FGInventoryComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "SinkingDepotConstants.h"
 #include "SinkingDepotConvert.h"
@@ -70,11 +75,49 @@ AActor* ASinkingDepotSwapHologram::Construct(TArray<AActor*>& OutChildren, FNetC
 {
 	// The build gun calls this on the server, after PreUpgrade and before it refunds and dismantles the old building.
 	AFGCentralStorageContainer* Old = Cast<AFGCentralStorageContainer>(GetUpgradedActor());
+
+	// Super's AFGBuildableHologram::ConfigureComponents (upgrade branch, game DLL 520140) moves the belt to the new
+	// building itself, and re-attaches each power wire to a free power connection on the new building. A wire it can't
+	// re-attach (a normal uploader has no power connection) it logs ("Was unable to reattach wire to new buildable
+	// during upgrade") and destroys without a refund, and the build gun's refund of Old, which runs later, no longer
+	// sees it. So note each wire's refund now; MoveForSwap gives back the ones that get destroyed.
+	TArray<TPair<TWeakObjectPtr<AFGBuildableWire>, TArray<FInventoryStack>>> Wires;
+	if (Old)
+	{
+		const AFGGameState* State = GetWorld() ? GetWorld()->GetGameState<AFGGameState>() : nullptr;
+		const bool bNoCost = State && State->GetCheatNoCost();
+		TInlineComponentArray<UFGCircuitConnectionComponent*> Connections(Old);
+		for (const UFGCircuitConnectionComponent* Connection : Connections)
+		{
+			TArray<AFGBuildableWire*> ConnectionWires;
+			Connection->GetWires(ConnectionWires);
+			for (AFGBuildableWire* Wire : ConnectionWires)
+			{
+				if (IsValid(Wire))
+				{
+					TArray<FInventoryStack> Refund;
+					IFGDismantleInterface::Execute_GetDismantleRefund(Wire, Refund, bNoCost);
+					Wires.Emplace(Wire, MoveTemp(Refund));
+				}
+			}
+		}
+	}
+
 	AActor* Built = Super::Construct(OutChildren, ConstructionID);
 	AFGCentralStorageContainer* New = Cast<AFGCentralStorageContainer>(Built);
 	if (Old && New)
 	{
-		SinkingDepot::Convert::MoveForSwap(Old, New);
+		TArray<FInventoryStack> LostWireRefund;
+		int32 LostWires = 0;
+		for (const TPair<TWeakObjectPtr<AFGBuildableWire>, TArray<FInventoryStack>>& Wire : Wires)
+		{
+			if (!Wire.Key.IsValid())
+			{
+				++LostWires;
+				LostWireRefund.Append(Wire.Value);
+			}
+		}
+		SinkingDepot::Convert::MoveForSwap(Old, New, LostWires, LostWireRefund);
 	}
 	return Built;
 }

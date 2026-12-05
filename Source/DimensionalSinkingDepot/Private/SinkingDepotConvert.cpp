@@ -738,7 +738,7 @@ const SinkingDepot::Convert::FSwapResult& SinkingDepot::Convert::LastSwap()
 	return GLastSwap;
 }
 
-void SinkingDepot::Convert::MoveForSwap(AFGCentralStorageContainer* Old, AFGCentralStorageContainer* New)
+void SinkingDepot::Convert::MoveForSwap(AFGCentralStorageContainer* Old, AFGCentralStorageContainer* New, const int32 LostWires, const TArray<FInventoryStack>& LostWireRefund)
 {
 	int64 Moved = 0;
 	int64 Left = 0;
@@ -760,25 +760,29 @@ void SinkingDepot::Convert::MoveForSwap(AFGCentralStorageContainer* Old, AFGCent
 		Left += Stack.NumItems - Added;
 	}
 
-	const TCHAR* BeltResult = TEXT("none");
-	UFGFactoryConnectionComponent* OldInput = FindInput(Old);
-	UFGFactoryConnectionComponent* NewInput = FindInput(New);
-	if (UFGFactoryConnectionComponent* Belt = OldInput ? OldInput->GetConnection() : nullptr)
+	// The destroyed wires' refund, into Old's (now mostly empty) buffer for the build gun's refund of Old. Grown by the
+	// slots needed when items stayed behind; Old is dismantled right after this, so its size no longer matters.
+	int64 WireRefundAdded = 0;
+	int64 WireRefundTotal = 0;
+	for (const FInventoryStack& Stack : LostWireRefund)
 	{
-		if (NewInput && !NewInput->IsConnected())
+		WireRefundTotal += Stack.NumItems;
+	}
+	if (From && LostWireRefund.Num() > 0)
+	{
+		From->Resize(From->GetSizeLinear() + LostWireRefund.Num());
+		for (const FInventoryStack& Stack : LostWireRefund)
 		{
-			OldInput->ClearConnection();
-			NewInput->SetConnection(Belt);
-			BeltResult = TEXT("moved");
-		}
-		else
-		{
-			// Not expected (the new building's input starts free). The belt stays on Old and is detached when the build
-			// gun dismantles it, as with any dismantle.
-			BeltResult = NewInput ? TEXT("NOT moved: the new input was already connected") : TEXT("NOT moved: the new building has no input");
+			WireRefundAdded += From->AddStack(Stack, true);
 		}
 	}
-	UE_LOG(LogSinkingDepot, Log, TEXT("Build gun swap: %s -> %s, %lld item(s) moved, %lld left in the old one for the refund, belt %s"),
-		*Old->GetName(), *New->GetName(), Moved, Left, BeltResult);
-	GLastSwap = {Old->GetName(), New->GetName(), Moved, Left, BeltResult[0] == TEXT('m')};
+
+	const UFGFactoryConnectionComponent* NewInput = FindInput(New);
+	UE_LOG(LogSinkingDepot, Log, TEXT("Build gun swap: %s -> %s, %lld item(s) moved, %lld left in the old one for the refund, %d wire(s) the game removed: %lld of %lld refund item(s) put in the old one for the refund, new input %s"),
+		*Old->GetName(), *New->GetName(), Moved, Left, LostWires, WireRefundAdded, WireRefundTotal, NewInput && NewInput->IsConnected() ? TEXT("connected") : TEXT("free"));
+	if (WireRefundAdded < WireRefundTotal)
+	{
+		UE_LOG(LogSinkingDepot, Warning, TEXT("Build gun swap: %lld wire refund item(s) could not be returned"), WireRefundTotal - WireRefundAdded);
+	}
+	GLastSwap = {Old->GetName(), New->GetName(), Moved, Left, LostWires, WireRefundAdded, WireRefundTotal};
 }

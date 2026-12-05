@@ -2036,9 +2036,9 @@ namespace
 	 * B, the Sinking Depot from step 4 (belt in, Mercer Spheres in its buffer), gets a built-with recipe and a power
 	 * wire to a new pole, so both refunds are real. The no-cost cheat goes off and the player holds exactly a normal
 	 * uploader's cost. a: the normal uploader's hologram aimed at B without the modifier must not target it. b: with
-	 * it, B becomes a normal uploader in place: buffer and belt moved, wire gone (pole kept), and the player holds the
-	 * Sinking Depot's cost plus the wire's. c: back to a Sinking Depot: the player ends with the normal uploader's cost
-	 * plus the wire's.
+	 * it, B becomes a normal uploader in place: buffer and belt moved, wire gone (pole kept, the wire's cable refunded),
+	 * and player + depot + buffers change by the Sinking Depot's cost plus the wire's, minus the normal uploader's.
+	 * c: back to a Sinking Depot: they change by the normal uploader's cost minus the Sinking Depot's.
 	 */
 	void RegressionSwap(UWorld* World)
 	{
@@ -2129,17 +2129,22 @@ namespace
 		Involved.GetKeys(Classes);
 
 		// Checks shared by both directions. Before: CountTotals just before the swap; Delta: how much it must change by.
+		// ExpectedLostWires: wires the game can't re-attach to the new building (a normal uploader has no power connection).
 		const auto CheckSwap = [WeakBelt, Classes](const TCHAR* Direction, AFGCentralStorageContainer* Now, const bool bRightKind, const bool bOldGone,
-			const bool bTargeted, const FString& OldName, const FItemCounts& Before, const FItemCounts& Delta)
+			const bool bTargeted, const FString& OldName, const int32 ExpectedLostWires, const FItemCounts& Before, const FItemCounts& Delta)
 		{
 			GRegression.Check(*FString::Printf(TEXT("6 %s: targeted with the modifier"), Direction), bTargeted, TEXT("hologram upgrade target was the building"));
 			GRegression.Check(*FString::Printf(TEXT("6 %s: replaced in place"), Direction), Now && bRightKind && bOldGone,
 				FString::Printf(TEXT("now %s, old gone %d"), *GetNameSafe(Now), bOldGone));
-			// The swap's own report: the old building named here (not a stale result), every item moved, the belt too.
+			// The swap's own report: the old building named here (not a stale result), every item moved, and the refund of
+			// every wire the game removed put back for the refund. The belt is the game's job (checked below).
 			const SinkingDepot::Convert::FSwapResult& Swap = SinkingDepot::Convert::LastSwap();
-			GRegression.Check(*FString::Printf(TEXT("6 %s: buffer moved"), Direction), Swap.Old == OldName && Swap.Moved > 0 && Swap.Left == 0 && Swap.bBeltMoved,
-				FString::Printf(TEXT("last swap %s -> %s, %lld moved, %lld left, belt moved %d (expected old %s)"), *Swap.Old, *Swap.New, Swap.Moved, Swap.Left,
-					Swap.bBeltMoved, *OldName));
+			GRegression.Check(*FString::Printf(TEXT("6 %s: buffer moved"), Direction), Swap.Old == OldName && Swap.Moved > 0 && Swap.Left == 0,
+				FString::Printf(TEXT("last swap %s -> %s, %lld moved, %lld left (expected old %s)"), *Swap.Old, *Swap.New, Swap.Moved, Swap.Left, *OldName));
+			GRegression.Check(*FString::Printf(TEXT("6 %s: removed wires refunded"), Direction), Swap.Old == OldName && Swap.LostWires == ExpectedLostWires
+				&& Swap.WireRefundAdded == Swap.WireRefundTotal && (ExpectedLostWires == 0 || Swap.WireRefundTotal > 0),
+				FString::Printf(TEXT("%d wire(s) removed (expected %d), %lld of %lld refund item(s) returned"), Swap.LostWires, ExpectedLostWires,
+					Swap.WireRefundAdded, Swap.WireRefundTotal));
 			const UFGFactoryConnectionComponent* NowInput = Now ? FindInput(Now) : nullptr;
 			GRegression.Check(*FString::Printf(TEXT("6 %s: belt moved"), Direction), NowInput && WeakBelt.IsValid() && NowInput->GetConnection() == WeakBelt.Get(),
 				FString::Printf(TEXT("input connected to %s"), NowInput && NowInput->GetConnection() ? *GetNameSafe(NowInput->GetConnection()->GetOwner()) : TEXT("nothing")));
@@ -2167,7 +2172,7 @@ namespace
 				FItemCounts Delta = WireRefund;
 				AddRecipeCost(Delta, W2, OurRecipe);
 				AddRecipeCost(Delta, W2, VanillaRecipe, -1);
-				CheckSwap(TEXT("to normal"), V, SinkingDepot::IsVanillaUploader(V), !WeakB.IsValid(), bTargeted2, NameB, BeforeB, Delta);
+				CheckSwap(TEXT("to normal"), V, SinkingDepot::IsVanillaUploader(V), !WeakB.IsValid(), bTargeted2, NameB, 1, BeforeB, Delta);
 				GRegression.Check(TEXT("6 to normal: wire removed, pole kept"), !WeakWire.IsValid() && WeakPole.IsValid(),
 					FString::Printf(TEXT("wire still there %d, pole still there %d"), WeakWire.IsValid(), WeakPole.IsValid()));
 				const TWeakObjectPtr<AFGCentralStorageContainer> WeakV(V);
@@ -2180,7 +2185,7 @@ namespace
 					FItemCounts Delta3;
 					AddRecipeCost(Delta3, W3, VanillaRecipe);
 					AddRecipeCost(Delta3, W3, OurRecipe, -1);
-					CheckSwap(TEXT("to Sinking Depot"), D, SinkingDepot::IsSinkingDepot(D), !WeakV.IsValid(), bTargeted3, NameV, BeforeV, Delta3);
+					CheckSwap(TEXT("to Sinking Depot"), D, SinkingDepot::IsSinkingDepot(D), !WeakV.IsValid(), bTargeted3, NameV, 0, BeforeV, Delta3);
 					RegressionFinish(W3);
 				});
 			});

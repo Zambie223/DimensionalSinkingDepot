@@ -4,6 +4,7 @@
 
 class AFGCentralStorageContainer;
 class UWorld;
+struct FInventoryStack;
 
 /**
  * "Convert to vanilla uploaders" and its undo, shared by the chat command (single player and listen hosts) and the
@@ -38,11 +39,14 @@ namespace SinkingDepot::Convert
 	void RunUndo(UWorld* World, const TArray<FString>& Args, const FCommandNames& Names, const FReporter& Reporter);
 
 	/**
-	 * The build gun swap's part (ASinkingDepotSwapHologram::Construct, server): moves Old's buffered items into New
-	 * slot by slot and moves Old's belt to New's input. Items that don't fit stay in Old, so the game's refund of Old
-	 * gives them to the player. Paint, power wires, the refund and the dismantle are left to the build gun.
+	 * The build gun swap's part (ASinkingDepotSwapHologram::Construct, server, after the new building is built): moves
+	 * Old's buffered items into New slot by slot; items that don't fit stay in Old. Then puts LostWireRefund (the
+	 * refund of LostWires power wires the game destroyed because New has no power connection) into Old's buffer,
+	 * growing it if needed. The build gun's refund of Old includes its buffer, so both reach the player (or a
+	 * dismantle crate). The belt, paint, the refund and the dismantle are the game's (the belt is moved by vanilla's
+	 * AFGBuildableHologram::ConfigureComponents).
 	 */
-	void MoveForSwap(AFGCentralStorageContainer* Old, AFGCentralStorageContainer* New);
+	void MoveForSwap(AFGCentralStorageContainer* Old, AFGCentralStorageContainer* New, int32 LostWires, const TArray<FInventoryStack>& LostWireRefund);
 
 	/** What the last MoveForSwap did (game thread; read by the dev regression). */
 	struct FSwapResult
@@ -51,7 +55,10 @@ namespace SinkingDepot::Convert
 		FString New;
 		int64 Moved = 0;
 		int64 Left = 0;
-		bool bBeltMoved = false;
+		int32 LostWires = 0;
+		/** Items of the lost wires' refund put into Old's buffer (all of them unless something went wrong). */
+		int64 WireRefundAdded = 0;
+		int64 WireRefundTotal = 0;
 	};
 	const FSwapResult& LastSwap();
 }
