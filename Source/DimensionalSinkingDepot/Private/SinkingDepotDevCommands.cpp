@@ -33,6 +33,7 @@
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "Components/TextBlock.h"
+#include "Settings/FGUserSetting.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Widgets/SViewport.h"
@@ -3574,6 +3575,22 @@ namespace
 		const UEnhancedPlayerInput* PlayerInput = Controller ? Cast<UEnhancedPlayerInput>(Controller->PlayerInput) : nullptr;
 		UE_LOG(LogSinkingDepot, Log, TEXT("[keys] %s: %d mapping context(s) map it; the player's live mappings map %s to %s"), When, Contexts, SnapActionName,
 			PlayerInput ? *DescribeSnapKeys(PlayerInput->GetEnhancedActionMappings()) : TEXT("(no player input)"));
+		// UFGBuildGunStateBuild::Input_SnapToGuideLines (game 520140): on keyboard and mouse the mode follows the key (hold);
+		// on a gamepad a press toggles it unless the user setting FG.HoldToSnap is on. Its name in the Options menu:
+		int32 Found = 0;
+		for (TObjectIterator<UFGUserSetting> It; It; ++It)
+		{
+			if (It->StrId.Equals(TEXT("FG.HoldToSnap"), ESearchCase::IgnoreCase))
+			{
+				++Found;
+				UE_LOG(LogSinkingDepot, Log, TEXT("[keys] %s: user setting %s (%s) is shown as \"%s\": %s"), When, *It->StrId, *It->GetPathName(),
+					*It->DisplayName.ToString(), *It->ToolTip.ToString().Left(200).Replace(TEXT("\n"), TEXT(" ")));
+			}
+		}
+		if (Found == 0)
+		{
+			UE_LOG(LogSinkingDepot, Log, TEXT("[keys] %s: no loaded user setting with StrId FG.HoldToSnap"), When);
+		}
 	}
 
 	void ScreenShot(const FString& Name, const bool bUI)
