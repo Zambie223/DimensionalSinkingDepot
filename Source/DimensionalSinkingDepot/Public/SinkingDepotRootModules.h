@@ -19,6 +19,11 @@ public:
 	USinkingDepotGameInstanceModule();
 
 	virtual void DispatchLifecycleEvent(ELifecyclePhase Phase) override;
+
+private:
+	/** The two uploader Blueprint classes carrying the build gun swap hologram, held so a map load can't unload them (and their edited defaults). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UClass>> SwapBuildClasses;
 };
 
 /** Root game world module: registers the schematic and the /sinkingdepot chat command, and spawns the server subsystem in game worlds. */
@@ -31,4 +36,9 @@ public:
 	USinkingDepotGameWorldModule();
 
 	virtual void DispatchLifecycleEvent(ELifecyclePhase Phase) override;
+
+private:
+	/** Same as the game instance module's, for this world (a second hold; the swap check logs whether it had to re-set anything). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UClass>> SwapBuildClasses;
 };

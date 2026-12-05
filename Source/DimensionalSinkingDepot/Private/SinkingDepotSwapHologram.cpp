@@ -79,7 +79,22 @@ AActor* ASinkingDepotSwapHologram::Construct(TArray<AActor*>& OutChildren, FNetC
 	return Built;
 }
 
-int32 ASinkingDepotSwapHologram::Install()
+bool ASinkingDepotSwapHologram::IsInstalled()
+{
+	const FClassProperty* Property = FindFProperty<FClassProperty>(AFGBuildable::StaticClass(), TEXT("mHologramClass"));
+	for (const TCHAR* Path : {SinkingDepot::VanillaUploaderClassPath, SinkingDepot::BuildClassPath})
+	{
+		const UClass* Class = LoadClass<AFGBuildable>(nullptr, Path);
+		const UObject* Default = Class ? Class->GetDefaultObject() : nullptr;
+		if (!Property || !Default || Property->GetObjectPropertyValue_InContainer(Default) != StaticClass())
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+int32 ASinkingDepotSwapHologram::Install(const TCHAR* When, TArray<TObjectPtr<UClass>>* KeepLoaded)
 {
 	const FClassProperty* Property = FindFProperty<FClassProperty>(AFGBuildable::StaticClass(), TEXT("mHologramClass"));
 	if (!Property)
@@ -88,6 +103,7 @@ int32 ASinkingDepotSwapHologram::Install()
 		return 0;
 	}
 	int32 Installed = 0;
+	int32 SetNow = 0;
 	for (const TCHAR* Path : {SinkingDepot::VanillaUploaderClassPath, SinkingDepot::BuildClassPath})
 	{
 		UClass* Class = LoadClass<AFGBuildable>(nullptr, Path);
@@ -96,6 +112,10 @@ int32 ASinkingDepotSwapHologram::Install()
 		{
 			UE_LOG(LogSinkingDepot, Warning, TEXT("Build gun swap: %s could not be loaded"), Path);
 			continue;
+		}
+		if (KeepLoaded)
+		{
+			KeepLoaded->AddUnique(Class);
 		}
 		const UObject* Current = Property->GetObjectPropertyValue_InContainer(Default);
 		if (Current == StaticClass())
@@ -111,7 +131,8 @@ int32 ASinkingDepotSwapHologram::Install()
 		}
 		Property->SetObjectPropertyValue_InContainer(Default, StaticClass());
 		++Installed;
+		++SetNow;
 	}
-	UE_LOG(LogSinkingDepot, Log, TEXT("Build gun swap: hologram on %d of 2 buildings"), Installed);
+	UE_LOG(LogSinkingDepot, Log, TEXT("Build gun swap (%s): hologram on %d of 2 buildings (%d set now)"), When, Installed, SetNow);
 	return Installed;
 }

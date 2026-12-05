@@ -725,6 +725,19 @@ void SinkingDepot::Convert::RunUndo(UWorld* World, const TArray<FString>& Args, 
 	}
 }
 
+namespace SinkingDepot::Convert
+{
+	namespace
+	{
+		FSwapResult GLastSwap;
+	}
+}
+
+const SinkingDepot::Convert::FSwapResult& SinkingDepot::Convert::LastSwap()
+{
+	return GLastSwap;
+}
+
 void SinkingDepot::Convert::MoveForSwap(AFGCentralStorageContainer* Old, AFGCentralStorageContainer* New)
 {
 	int64 Moved = 0;
@@ -767,4 +780,5 @@ void SinkingDepot::Convert::MoveForSwap(AFGCentralStorageContainer* Old, AFGCent
 	}
 	UE_LOG(LogSinkingDepot, Log, TEXT("Build gun swap: %s -> %s, %lld item(s) moved, %lld left in the old one for the refund, belt %s"),
 		*Old->GetName(), *New->GetName(), Moved, Left, BeltResult);
+	GLastSwap = {Old->GetName(), New->GetName(), Moved, Left, BeltResult[0] == TEXT('m')};
 }

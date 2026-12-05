@@ -1843,11 +1843,12 @@ namespace
 		}
 	}
 
-	void AddRecipeCost(FItemCounts& Counts, UWorld* World, const TSubclassOf<UFGRecipe> Recipe)
+	/** Adds (Sign 1) or subtracts (Sign -1) Recipe's ingredients. */
+	void AddRecipeCost(FItemCounts& Counts, UWorld* World, const TSubclassOf<UFGRecipe> Recipe, const int32 Sign = 1)
 	{
 		for (const FItemAmount& Amount : UFGRecipe::GetIngredients(World, Recipe))
 		{
-			Counts.FindOrAdd(Amount.ItemClass) += Amount.Amount;
+			Counts.FindOrAdd(Amount.ItemClass) += Sign * Amount.Amount;
 		}
 	}
 
@@ -1880,6 +1881,36 @@ namespace
 	bool SameCounts(const FItemCounts& A, const FItemCounts& B)
 	{
 		return DescribeCounts(A) == DescribeCounts(B);
+	}
+
+	/**
+	 * Each of Classes summed over the player's inventory, the depot and every uploader's buffer. The build gun takes a
+	 * cost from the depot first (an uploader then refills the depot from its buffer), so only this total moves by
+	 * exactly the cost and the refund (chain 04d: the Mercer Sphere came out of the depot, not the player).
+	 */
+	FItemCounts CountTotals(UWorld* World, const TArray<UClass*>& Classes)
+	{
+		APlayerController* C = nullptr;
+		AFGCharacterPlayer* P = LocalPlayer(World, C);
+		const FItemCounts Pocket = CountInventory(P ? P->GetInventory() : nullptr);
+		FItemCounts Buffers;
+		for (TActorIterator<AFGCentralStorageContainer> It(World); It; ++It)
+		{
+			if (IsValid(*It) && It->GetStorageInventory())
+			{
+				TArray<FInventoryStack> Stacks;
+				It->GetStorageInventory()->GetInventoryStacks(Stacks);
+				AddCounts(Buffers, Stacks);
+			}
+		}
+		AFGCentralStorageSubsystem* Depot = AFGCentralStorageSubsystem::Get(World);
+		FItemCounts Totals;
+		for (UClass* Class : Classes)
+		{
+			Totals.Add(Class, Pocket.FindRef(Class) + Buffers.FindRef(Class)
+				+ (Depot ? Depot->GetNumItemsFromCentralStorage(TSubclassOf<UFGItemDescriptor>(Class)) : 0));
+		}
+		return Totals;
 	}
 
 	/** The building standing on Spot (the swap's result), or null. */
@@ -2083,53 +2114,73 @@ namespace
 		{
 			Pocket->AddStack(FInventoryStack(Amount.Amount, Amount.ItemClass), true);
 		}
-		const int32 MercerBefore = B->GetStorageInventory()->GetNumItems(TSubclassOf<UFGItemDescriptor>(Mercer));
-		UE_LOG(LogSinkingDepot, Log, TEXT("[dev] Regression 6: B %s holds %d Mercer Spheres; player holds %s"), *B->GetName(), MercerBefore, *DescribeCounts(CountInventory(Pocket)));
+		UE_LOG(LogSinkingDepot, Log, TEXT("[dev] Regression 6: B %s holds %d Mercer Spheres; player holds %s"), *B->GetName(),
+			B->GetStorageInventory()->GetNumItems(TSubclassOf<UFGItemDescriptor>(Mercer)), *DescribeCounts(CountInventory(Pocket)));
+		GRegression.Check(TEXT("6 hologram installed"), ASinkingDepotSwapHologram::IsInstalled(), TEXT("both uploaders' default hologram class is the swap hologram"));
 		const TWeakObjectPtr<AFGCentralStorageContainer> WeakB(B);
 		const TWeakObjectPtr<AFGBuildableWire> WeakWire(Wire);
 		const TWeakObjectPtr<AFGBuildablePowerPole> WeakPole(Pole);
 		const TWeakObjectPtr<UFGFactoryConnectionComponent> WeakBelt(Input->GetConnection());
+		// The items a swap may move: both recipes' ingredients and the wire's refund.
+		FItemCounts Involved = WireRefund;
+		AddRecipeCost(Involved, World, OurRecipe);
+		AddRecipeCost(Involved, World, VanillaRecipe);
+		TArray<UClass*> Classes;
+		Involved.GetKeys(Classes);
 
-		// Checks shared by both directions. Expected: what the player must hold afterwards.
-		const auto CheckSwap = [Mercer, MercerBefore, WeakBelt](const TCHAR* Direction, AFGCentralStorageContainer* Now, const bool bRightKind,
-			const bool bOldGone, const bool bTargeted, const FItemCounts& Expected)
+		// Checks shared by both directions. Before: CountTotals just before the swap; Delta: how much it must change by.
+		const auto CheckSwap = [WeakBelt, Classes](const TCHAR* Direction, AFGCentralStorageContainer* Now, const bool bRightKind, const bool bOldGone,
+			const bool bTargeted, const FString& OldName, const FItemCounts& Before, const FItemCounts& Delta)
 		{
 			GRegression.Check(*FString::Printf(TEXT("6 %s: targeted with the modifier"), Direction), bTargeted, TEXT("hologram upgrade target was the building"));
 			GRegression.Check(*FString::Printf(TEXT("6 %s: replaced in place"), Direction), Now && bRightKind && bOldGone,
 				FString::Printf(TEXT("now %s, old gone %d"), *GetNameSafe(Now), bOldGone));
-			const int32 MercerNow = Now ? Now->GetStorageInventory()->GetNumItems(TSubclassOf<UFGItemDescriptor>(Mercer)) : -1;
-			GRegression.Check(*FString::Printf(TEXT("6 %s: buffer moved"), Direction), MercerNow == MercerBefore,
-				FString::Printf(TEXT("%d of %d Mercer Spheres"), MercerNow, MercerBefore));
+			// The swap's own report: the old building named here (not a stale result), every item moved, the belt too.
+			const SinkingDepot::Convert::FSwapResult& Swap = SinkingDepot::Convert::LastSwap();
+			GRegression.Check(*FString::Printf(TEXT("6 %s: buffer moved"), Direction), Swap.Old == OldName && Swap.Moved > 0 && Swap.Left == 0 && Swap.bBeltMoved,
+				FString::Printf(TEXT("last swap %s -> %s, %lld moved, %lld left, belt moved %d (expected old %s)"), *Swap.Old, *Swap.New, Swap.Moved, Swap.Left,
+					Swap.bBeltMoved, *OldName));
 			const UFGFactoryConnectionComponent* NowInput = Now ? FindInput(Now) : nullptr;
 			GRegression.Check(*FString::Printf(TEXT("6 %s: belt moved"), Direction), NowInput && WeakBelt.IsValid() && NowInput->GetConnection() == WeakBelt.Get(),
 				FString::Printf(TEXT("input connected to %s"), NowInput && NowInput->GetConnection() ? *GetNameSafe(NowInput->GetConnection()->GetOwner()) : TEXT("nothing")));
-			APlayerController* C = nullptr;
-			AFGCharacterPlayer* P = Now ? LocalPlayer(Now->GetWorld(), C) : nullptr;
-			const FItemCounts Have = CountInventory(P ? P->GetInventory() : nullptr);
-			GRegression.Check(*FString::Printf(TEXT("6 %s: cost and refund"), Direction), SameCounts(Have, Expected),
-				FString::Printf(TEXT("player holds %s; expected %s"), *DescribeCounts(Have), *DescribeCounts(Expected)));
+			const FItemCounts After = Now ? CountTotals(Now->GetWorld(), Classes) : FItemCounts();
+			FItemCounts Change;
+			for (UClass* Class : Classes)
+			{
+				Change.Add(Class, After.FindRef(Class) - Before.FindRef(Class));
+			}
+			GRegression.Check(*FString::Printf(TEXT("6 %s: cost and refund"), Direction), SameCounts(Change, Delta),
+				FString::Printf(TEXT("player + depot + buffers changed by %s; expected %s"), *DescribeCounts(Change), *DescribeCounts(Delta)));
 		};
 
 		SwapWithBuildGun(World, B, VanillaRecipe, TEXT("6a no modifier"), false, false,
-			[WeakB, WeakWire, WeakPole, OurRecipe, VanillaRecipe, WireRefund, CheckSwap](UWorld* W, const bool bOurHologram, const bool bTargeted, AFGCentralStorageContainer* Now)
+			[WeakB, WeakWire, WeakPole, OurRecipe, VanillaRecipe, WireRefund, Classes, CheckSwap](UWorld* W, const bool bOurHologram, const bool bTargeted, AFGCentralStorageContainer* Now)
 		{
 			GRegression.Check(TEXT("6 the build gun uses the swap hologram"), bOurHologram, TEXT("normal uploader's hologram"));
 			GRegression.Check(TEXT("6 without the modifier: no swap"), !bTargeted && Now && Now == WeakB.Get(), FString::Printf(TEXT("targeted %d, now %s"), bTargeted, *GetNameSafe(Now)));
+			const FString NameB = GetNameSafe(WeakB.Get());
+			const FItemCounts BeforeB = CountTotals(W, Classes);
 			SwapWithBuildGun(W, WeakB.Get(), VanillaRecipe, TEXT("6b to normal"), true, true,
-				[WeakB, WeakWire, WeakPole, OurRecipe, VanillaRecipe, WireRefund, CheckSwap](UWorld* W2, bool, const bool bTargeted2, AFGCentralStorageContainer* V)
+				[WeakB, WeakWire, WeakPole, OurRecipe, VanillaRecipe, WireRefund, Classes, NameB, BeforeB, CheckSwap](UWorld* W2, bool, const bool bTargeted2, AFGCentralStorageContainer* V)
 			{
-				FItemCounts Expected = WireRefund;
-				AddRecipeCost(Expected, W2, OurRecipe);
-				CheckSwap(TEXT("to normal"), V, SinkingDepot::IsVanillaUploader(V), !WeakB.IsValid(), bTargeted2, Expected);
+				// Pays the normal uploader, gets the Sinking Depot and its wire refunded.
+				FItemCounts Delta = WireRefund;
+				AddRecipeCost(Delta, W2, OurRecipe);
+				AddRecipeCost(Delta, W2, VanillaRecipe, -1);
+				CheckSwap(TEXT("to normal"), V, SinkingDepot::IsVanillaUploader(V), !WeakB.IsValid(), bTargeted2, NameB, BeforeB, Delta);
 				GRegression.Check(TEXT("6 to normal: wire removed, pole kept"), !WeakWire.IsValid() && WeakPole.IsValid(),
 					FString::Printf(TEXT("wire still there %d, pole still there %d"), WeakWire.IsValid(), WeakPole.IsValid()));
 				const TWeakObjectPtr<AFGCentralStorageContainer> WeakV(V);
+				const FString NameV = GetNameSafe(V);
+				const FItemCounts BeforeV = CountTotals(W2, Classes);
 				SwapWithBuildGun(W2, V, OurRecipe, TEXT("6c to Sinking Depot"), true, true,
-					[WeakV, VanillaRecipe, WireRefund, CheckSwap](UWorld* W3, bool, const bool bTargeted3, AFGCentralStorageContainer* D)
+					[WeakV, OurRecipe, VanillaRecipe, NameV, BeforeV, CheckSwap](UWorld* W3, bool, const bool bTargeted3, AFGCentralStorageContainer* D)
 				{
-					FItemCounts Expected3 = WireRefund;
-					AddRecipeCost(Expected3, W3, VanillaRecipe);
-					CheckSwap(TEXT("to Sinking Depot"), D, SinkingDepot::IsSinkingDepot(D), !WeakV.IsValid(), bTargeted3, Expected3);
+					// Pays the Sinking Depot, gets the normal uploader refunded (it has no wire).
+					FItemCounts Delta3;
+					AddRecipeCost(Delta3, W3, VanillaRecipe);
+					AddRecipeCost(Delta3, W3, OurRecipe, -1);
+					CheckSwap(TEXT("to Sinking Depot"), D, SinkingDepot::IsSinkingDepot(D), !WeakV.IsValid(), bTargeted3, NameV, BeforeV, Delta3);
 					RegressionFinish(W3);
 				});
 			});

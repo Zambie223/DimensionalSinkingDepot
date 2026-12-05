@@ -37,7 +37,7 @@ void USinkingDepotGameInstanceModule::DispatchLifecycleEvent(const ELifecyclePha
 	// before any world exists. Not in the editor, where it would change the placeholder assets' defaults.
 	if (Phase == ELifecyclePhase::POST_INITIALIZATION)
 	{
-		ASinkingDepotSwapHologram::Install();
+		ASinkingDepotSwapHologram::Install(TEXT("startup"), &SwapBuildClasses);
 	}
 #endif
 	Super::DispatchLifecycleEvent(Phase);
@@ -65,5 +65,12 @@ void USinkingDepotGameWorldModule::DispatchLifecycleEvent(const ELifecyclePhase 
 			UE_LOG(LogSinkingDepot, Error, TEXT("Could not load the schematic %s; the Dimensional Sinking Depot can't be unlocked"), SinkingDepot::SchematicClassPath);
 		}
 	}
+#if !WITH_EDITOR
+	// Again for each game world (idempotent): "(N set now)" > 0 here would mean the startup change was lost.
+	if (Phase == ELifecyclePhase::INITIALIZATION)
+	{
+		ASinkingDepotSwapHologram::Install(TEXT("world"), &SwapBuildClasses);
+	}
+#endif
 	Super::DispatchLifecycleEvent(Phase);
 }

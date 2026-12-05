@@ -43,4 +43,15 @@ namespace SinkingDepot::Convert
 	 * gives them to the player. Paint, power wires, the refund and the dismantle are left to the build gun.
 	 */
 	void MoveForSwap(AFGCentralStorageContainer* Old, AFGCentralStorageContainer* New);
+
+	/** What the last MoveForSwap did (game thread; read by the dev regression). */
+	struct FSwapResult
+	{
+		FString Old;
+		FString New;
+		int64 Moved = 0;
+		int64 Left = 0;
+		bool bBeltMoved = false;
+	};
+	const FSwapResult& LastSwap();
 }

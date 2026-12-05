@@ -33,8 +33,14 @@ public:
 	 * Makes this the hologram class of both buildings (game thread, on every machine, before anything is built).
 	 * Skips a building whose hologram class isn't the vanilla AFGStackableStorageHologram (another mod changed it)
 	 * and logs that. Returns how many of the two now use it.
+	 * The change lives on the Blueprint classes' default objects, so the classes must stay loaded: a map load purges
+	 * unreferenced packages and reloads them from disk with the original value (chain 04d: set at startup, gone by the
+	 * time the game world existed). KeepLoaded gets both classes; the caller holds them in a UPROPERTY.
 	 */
-	static int32 Install();
+	static int32 Install(const TCHAR* When, TArray<TObjectPtr<UClass>>* KeepLoaded = nullptr);
+
+	/** True when both buildings' default objects use this hologram class (dev checks). */
+	static bool IsInstalled();
 
 private:
 	/** The building this hologram replaces, or null. Sent to the server in the construct message, like vanilla upgrade targets. */
