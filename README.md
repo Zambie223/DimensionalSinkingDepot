@@ -12,6 +12,8 @@ A normal uploader stops taking items when the Dimensional Depot is full for that
   - Turn it off in Mod Options if you'd rather the belt wait until the Depot is full.
 - **Leaves unsinkable items alone.** Items the AWESOME Sink won't take wait in the building, just like a normal uploader.
 - **Has the AWESOME Sink's coupon screen built in.** Its window has a second tab showing how many points you need for the next coupon on both tracks, and a button that prints your coupons. You don't need to go to an AWESOME Sink.
+- **Swaps in place with a normal uploader.** Replace a Dimensional Depot Uploader with a Sinking Depot, or the other way round, with the build gun. The belt and the buffered items stay. See [Replacing in place](#getting-it-in-game).
+- **Or makes your normal uploaders sink instead.** An optional setting (off by default) gives every normal Dimensional Depot Uploader the same overflow sinking and coupon tab, without building anything new. See [Settings](#settings).
 
 ## Installation
 
@@ -41,9 +43,11 @@ In multiplayer, every player and the host or server need the mod, at the same ve
   - The white paint is only the default for newly built ones. If you've set your own paint for new buildings, that's used instead, and you can repaint it like any building.
 - **Replacing in place:** with a Dimensional Sinking Depot in the build gun, aim at a Dimensional Depot Uploader while holding the key that makes splitters replace in place (snap to guidelines), and click. It works the other way round too, with a Dimensional Depot Uploader aimed at a Sinking Depot.
   - The buffered items and the belt carry over. Like any upgrade in the game, you pay for the new building and get the old one's cost back.
-  - Going to a normal uploader removes the Sinking Depot's power wires and gives their cable back.
+  - Going to a normal uploader removes the Sinking Depot's power wires and gives their cable back. As with any refund, what doesn't fit in your inventory goes into a dismantle crate.
   - The new building gets the paint selected in your build gun, like any newly built one.
   - Without the key, aiming at the other kind stacks on top of it, as before.
+  - While "Normal Dimensional Depot Uploaders sink overflow too" is on, the Sinking Depot isn't in the build menu, so you can only replace Sinking Depots with normal uploaders, not the other way round.
+  - Inside a Blueprint Designer, only buildings in the same designer can be replaced.
 
 ## Settings
 
@@ -60,13 +64,14 @@ In multiplayer the host's or dedicated server's setting is used.
 ## The AWESOME Sink tab
 
 Open a Dimensional Sinking Depot and switch to the **FICSIT AWESOME Sink** tab at the top of its window. With a gamepad, use the bumpers.
+While "Normal Dimensional Depot Uploaders sink overflow too" is on, normal uploaders have the tab as well.
 
 - **Standard Points and DNA Points until the next coupon**: the same two bars the AWESOME Sink shows.
 - **Printable Coupons** and a **Print Coupons** button. It prints every available coupon that fits into your inventory. If they don't all fit, the rest stay available for later, and nothing is lost.
 - You need to be within 30 m of the building to print.
 - Coupons are shared by everyone in the game, as at a real AWESOME Sink.
 
-Normal Dimensional Depot Uploaders don't get the tab.
+With that setting off, normal Dimensional Depot Uploaders don't get the tab.
 
 ## Console
 
@@ -130,6 +135,20 @@ to it.
 - This mod works together with mods that change the Depot's upload speed or stack limit.
 
 ## Status
+
+Version 0.3.4 adds replacing in place with the build gun and the "Normal Dimensional Depot Uploaders sink overflow
+too" setting, and fixes how Linux dedicated servers recognise Sinking Depots loaded from a save (see
+[CHANGELOG.md](CHANGELOG.md)). On
+Satisfactory 1.2.5.1 (build 520140) it passed:
+- the automated in-game check, now including both settings and the swap with the build gun in both directions: no swap
+  without the key, buffered items and belt carried over, the power wire removed with its cable refunded, and the exact
+  cost and refund
+- the AWESOME Sink tab check, including the tab on a normal uploader with the new setting on
+- the Sinking Depot staying out of the build menu after saving and reloading with the setting on
+- loading a save made with 0.2.0, in the game on Windows and on a Linux dedicated server; on the Linux server every
+  Sinking Depot in it was recognised as loaded from the save
+
+The new features have not been tested in multiplayer or on a dedicated server yet.
 
 Version 0.3.3 fixes a crash, and too-early sinking, when AnyStorageDepot is installed (see
 [CHANGELOG.md](CHANGELOG.md)). On Satisfactory 1.2.5.1 it passed the automated in-game check with and without
