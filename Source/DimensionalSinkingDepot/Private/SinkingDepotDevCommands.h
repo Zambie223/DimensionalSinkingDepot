@@ -57,4 +57,41 @@ namespace SinkingDepot::Dev
 
 	/** -SinkingDepotTabLab: diagnostic for the window frame's tabs; logs "[tablab] ..." lines, ending with "[tablab] done". */
 	void TabLab(UWorld* World);
+
+	/** What this machine saw when it printed coupons through a building's real panel (PrintThroughPanel). */
+	struct FPrintFacts
+	{
+		int32 Tabs = -1;
+		bool bSinkTabShown = false;
+		FString CouponsText;
+		/** Coupons in this player's inventory and still available to print, 3 s after the click. */
+		int32 Inventory = -1;
+		int32 Available = -1;
+		FString Status;
+	};
+
+	/**
+	 * (SinkingDepotSinkTabCheck.cpp) Opens Building's panel on this machine, clicks its second tab and then Print with
+	 * the same Slate clicks as the sink tab check, closes the panel and reports what it saw. Done runs about 8 s later.
+	 */
+	void PrintThroughPanel(UWorld* World, class AFGBuildable* Building, TFunction<void(UWorld*, const FPrintFacts&)> Done);
+
+	/**
+	 * Multiplayer check of 0.3.4 (SinkingDepotNetSwapCheck.cpp). -SinkingDepotNetSwapServer (listen host or dedicated
+	 * server) sets up a wired Sinking Depot fed by a storage container, a normal uploader and 7 coupons beside the first
+	 * joined client, with real costs. -SinkingDepotNetSwapClient (that client), with its real build gun: no swap without
+	 * the snap modifier, swap to a normal uploader and back, a change of its own Mod Options value that must change
+	 * nothing; then, after the server switches VanillaUploadersSink on, the Sinking Depot gone from its build menu, coupons
+	 * printed at the normal uploader, and a swap to a normal uploader while hidden. The server checks every swap's moved
+	 * items, belt, wire refund and exact cost. Both log "[netswap] CHECK ..." and "[netswap] RESULT n/m".
+	 */
+	void NetSwapServer(UWorld* World);
+	void NetSwapClient(UWorld* World);
+
+	/**
+	 * -SinkingDepotModOptionsShot (single player, SinkingDepotDevCommands.cpp): logs the keys the game maps to the build
+	 * gun's snap-to-guidelines action ("[keys] ..."), then opens Pause > Mods and takes
+	 * SinkingDepotShowcase_screen_5_modoptions.png; "[screens] done" last.
+	 */
+	void ModOptionsShot(UWorld* World);
 }
