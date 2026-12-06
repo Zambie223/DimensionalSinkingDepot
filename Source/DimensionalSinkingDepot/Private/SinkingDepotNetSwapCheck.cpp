@@ -385,25 +385,70 @@ namespace
 		Then(World, 20.0f, Finish);
 	}
 
+	/** An uploader of the given kind within 50 cm of Spot, ignoring one being destroyed (during a swap both kinds stand there). */
+	AFGCentralStorageContainer* KindAt(UWorld* World, const FVector& Spot, const bool bSinkingDepot)
+	{
+		for (TActorIterator<AFGCentralStorageContainer> It(World); It; ++It)
+		{
+			if (IsValid(*It) && !It->IsActorBeingDestroyed() && SinkingDepot::IsSinkingDepot(*It) == bSinkingDepot
+				&& FVector::Dist(It->GetActorLocation(), Spot) < 50.0f)
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	const TCHAR* OldState()
+	{
+		return !GS.Old.IsValid() ? TEXT("gone") : GS.Old->IsActorBeingDestroyed() ? TEXT("being destroyed") : TEXT("still standing");
+	}
+
+	void ServerJudgeSwap(UWorld* World, const FString& Step, AFGCentralStorageContainer* Now, const int32 ExpectedLostWires, const FCounts& Delta, const bool bSettled);
+
 	/**
-	 * Waits for the client's swap at GS.Spot (old kind -> new kind), then runs the shared swap checks. Delta: how much
-	 * player + depot + buffers must change by. ExpectedLostWires: wires the game can't re-attach (a normal uploader has
-	 * no power connection).
+	 * After the new building appeared: the game destroys the replaced one only when its dismantle effect ends
+	 * (AFGBuildable::Dismantle_Implementation empties it, clears its connections and removes it from the buildable
+	 * subsystem; the only AActor::Destroy on that path is in AFGBuildable::OnDismantleEffectFinished, game 520140), so it
+	 * can stand for a moment. 05i judged on the first poll and saw it still standing. Wait until it is gone (up to 10 s).
+	 */
+	void ServerSettleSwap(UWorld* World, const FString Step, const TWeakObjectPtr<AFGCentralStorageContainer> New, const int32 ExpectedLostWires, const FCounts Delta,
+		TFunction<void(UWorld*)> Next, const int32 Polls)
+	{
+		const bool bOldGone = !GS.Old.IsValid() || GS.Old->IsActorBeingDestroyed();
+		if (!bOldGone && Polls < 20)
+		{
+			Then(World, PollSeconds, [Step, New, ExpectedLostWires, Delta, Next, Polls](UWorld* W) { ServerSettleSwap(W, Step, New, ExpectedLostWires, Delta, Next, Polls + 1); });
+			return;
+		}
+		UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] server: swap %s settled after %.1f s more: old one %s"), *Step, Polls * PollSeconds, OldState());
+		ServerJudgeSwap(World, Step, New.Get(), ExpectedLostWires, Delta, bOldGone);
+		GS.Old.Reset();
+		GS.OldName.Reset();
+		Then(World, 1.0f, Next);
+	}
+
+	/**
+	 * Waits for the client's swap at GS.Spot (old kind -> new kind), lets it settle, then runs the shared swap checks.
+	 * Delta: how much player + depot + buffers must change by. ExpectedLostWires: wires the game can't re-attach (a
+	 * normal uploader has no power connection).
 	 */
 	void ServerWatchSwap(UWorld* World, const FString Step, const bool bToSinkingDepot, const int32 ExpectedLostWires, const FCounts Delta, TFunction<void(UWorld*)> Next)
 	{
-		AFGCentralStorageContainer* Now = UploaderAt(World, GS.Spot);
-		const bool bOldKind = Now && SinkingDepot::IsSinkingDepot(Now) != bToSinkingDepot;
-		if (bOldKind || !Now)
+		AFGCentralStorageContainer* New = KindAt(World, GS.Spot, bToSinkingDepot);
+		if (!New)
 		{
-			if (bOldKind)
+			// Not swapped yet (a swap spawns the new building, charges and refunds in one server frame; polls run between
+			// frames): the totals just before it, and the building it will replace.
+			if (AFGCentralStorageContainer* Old = KindAt(World, GS.Spot, !bToSinkingDepot))
 			{
 				GS.Before = Totals(World, GS.Player.Get(), GS.Classes);
-				GS.OldName = Now->GetName();
-				GS.Old = Now;
+				GS.OldName = Old->GetName();
+				GS.Old = Old;
 			}
 			if (++GS.Polls * PollSeconds > MaxWaitSeconds)
 			{
+				AFGCentralStorageContainer* Now = UploaderAt(World, GS.Spot);
 				Check(FString::Printf(TEXT("S%s the client's swap arrived"), *Step), false,
 					FString::Printf(TEXT("no swap within %.0f s; on the spot: %s (%s); %s"), MaxWaitSeconds, *GetNameSafe(Now), Kind(Now), *CountUploaders(World)));
 				Finish(World);
@@ -413,9 +458,30 @@ namespace
 			return;
 		}
 		GS.Polls = 0;
-		UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] server: swap %s seen: %s -> %s"), *Step, *GS.OldName, *Now->GetName());
-		Check(FString::Printf(TEXT("S%s replaced in place on the server"), *Step), !GS.Old.IsValid() || GS.Old->IsActorBeingDestroyed(),
-			FString::Printf(TEXT("%s -> %s (%s); %s"), *GS.OldName, *Now->GetName(), Kind(Now), *CountUploaders(World)));
+		if (GS.OldName.IsEmpty())
+		{
+			Check(FString::Printf(TEXT("S%s the old building was seen before the swap"), *Step), false,
+				FString::Printf(TEXT("the new %s was already there on the first poll; nothing to compare with"), *New->GetName()));
+			Finish(World);
+			return;
+		}
+		// Information only: the state on the first poll after the swap.
+		const UFGFactoryConnectionComponent* NewIn = Connection(New, EFactoryConnectionDirection::FCD_INPUT);
+		const TCHAR* BeltNow = NewIn && NewIn->IsConnected() ? TEXT("connected") : TEXT("free");
+		UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] server: swap %s seen: %s -> %s; right now the old one is %s, new input %s; %s"), *Step, *GS.OldName, *New->GetName(), OldState(),
+			BeltNow, *CountUploaders(World));
+		ServerSettleSwap(World, Step, New, ExpectedLostWires, Delta, Next, 0);
+	}
+
+	/** The shared swap checks, once the replaced building is gone (bSettled false: it still stood after 10 s). */
+	void ServerJudgeSwap(UWorld* World, const FString& Step, AFGCentralStorageContainer* Now, const int32 ExpectedLostWires, const FCounts& Delta, const bool bSettled)
+	{
+		Check(FString::Printf(TEXT("S%s replaced in place on the server"), *Step), bSettled && Now && !Now->IsActorBeingDestroyed() && UploaderAt(World, GS.Spot) == Now,
+			FString::Printf(TEXT("%s -> %s (%s), old one %s; %s"), *GS.OldName, *GetNameSafe(Now), Kind(Now), OldState(), *CountUploaders(World)));
+		if (!Now)
+		{
+			return;
+		}
 		const SinkingDepot::Convert::FSwapResult& Swap = SinkingDepot::Convert::LastSwap();
 		Check(FString::Printf(TEXT("S%s buffer moved"), *Step), Swap.Old == GS.OldName && Swap.Moved > 0 && Swap.Left == 0,
 			FString::Printf(TEXT("last swap %s -> %s, %lld moved, %lld left (expected old %s)"), *Swap.Old, *Swap.New, Swap.Moved, Swap.Left, *GS.OldName));
@@ -434,7 +500,6 @@ namespace
 		}
 		Check(FString::Printf(TEXT("S%s cost and refund"), *Step), Describe(Change) == Describe(Delta),
 			FString::Printf(TEXT("client + depot + buffers changed by %s; expected %s"), *Describe(Change), *Describe(Delta)));
-		Then(World, 1.0f, Next);
 	}
 
 	void ServerSettingOff(UWorld* World)
@@ -583,8 +648,31 @@ namespace
 		Out.Z = 0.0f;
 		Out = Out.GetSafeNormal();
 		const FVector Side = FVector::CrossProduct(Out, FVector::UpVector);
-		AFGBuildable* Storage = SpawnAt(World, StorageContainerPath, In->GetComponentLocation() + Out * 700.0f, Out.Rotation().Yaw);
-		UFGFactoryConnectionComponent* StorageOut = Connection(Storage, EFactoryConnectionDirection::FCD_OUTPUT);
+		// The game's upgrade moves a connection to the new building only when the partner faces the new port: in
+		// AFGBuildableHologram::ConfigureComponents (game 520140, from 0x180A78DF0) the dot product of the two connectors'
+		// forward vectors must be <= -0.9 (constant 0xbf666666), then the closest compatible free port wins. A real belt or
+		// snapped attachment always faces the port; a SetConnection between two unrelated ports may not (05i: "new input
+		// free" on all three swaps). So turn the storage container until its output faces A's input.
+		const FVector StorageAt = In->GetComponentLocation() + Out * 700.0f;
+		AFGBuildable* Storage = nullptr;
+		UFGFactoryConnectionComponent* StorageOut = nullptr;
+		float Facing = 1.0f;
+		for (const double StorageYaw : {Out.Rotation().Yaw, Out.Rotation().Yaw + 180.0})
+		{
+			if (Storage)
+			{
+				Storage->Destroy();
+			}
+			Storage = SpawnAt(World, StorageContainerPath, StorageAt, StorageYaw);
+			StorageOut = Connection(Storage, EFactoryConnectionDirection::FCD_OUTPUT);
+			Facing = StorageOut ? FVector::DotProduct(StorageOut->GetForwardVector(), In->GetForwardVector()) : 1.0f;
+			UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] server: storage container at yaw %.0f: output faces A's input with dot %.2f (the upgrade needs <= -0.9)"),
+				StorageYaw, Facing);
+			if (Facing <= -0.9f)
+			{
+				break;
+			}
+		}
 		if (StorageOut)
 		{
 			StorageOut->SetConnection(In);
@@ -629,6 +717,7 @@ namespace
 		GS.FirstWire = FirstWire;
 		GS.Normal = N;
 		GS.Polls = 0;
+		Check(TEXT("S0 storage output faces A's input"), Facing <= -0.9f, FString::Printf(TEXT("dot %.2f (the game's upgrade re-attaches a partner only at <= -0.9)"), Facing));
 		Check(TEXT("S0 setup"), N && Storage && StorageOut && In->GetConnection() == StorageOut && Pole && FirstWire && GS.WireRefund.Num() > 0 && InBuffer == MercerInBuffer
 			&& RecipeAvailable(World, Ours) && RecipeAvailable(World, Normal) && !SinkingDepot::Overflow::Runtime().bVanillaUploadersSink.load()
 			&& Sink->GetNumCoupons() == CouponsGiven && ASinkingDepotSwapHologram::IsInstalled(),
