@@ -41,7 +41,7 @@ In multiplayer, every player and the host or server need the mod, at the same ve
   - A small power connector with an insulator head sticks out of the back of the machine, inside the cage, like the one on a Constructor.
   - It fits anywhere a Dimensional Depot Uploader fits.
   - The white paint is only the default for newly built ones. If you've set your own paint for new buildings, that's used instead, and you can repaint it like any building.
-- **Replacing in place:** with a Dimensional Sinking Depot in the build gun, aim at a Dimensional Depot Uploader while holding the key that makes splitters replace in place (snap to guidelines), and click. It works the other way round too, with a Dimensional Depot Uploader aimed at a Sinking Depot.
+- **Replacing in place:** with a Dimensional Sinking Depot in the build gun, aim at a Dimensional Depot Uploader while holding the key that makes splitters replace in place (snap to guidelines, Left Ctrl by default), and click. It works the other way round too, with a Dimensional Depot Uploader aimed at a Sinking Depot. On a gamepad it's the right bumper by default, and each press turns the mode on or off, unless "Hold To Snap Building" is on in the game's options.
   - The buffered items and the belt carry over. Like any upgrade in the game, you pay for the new building and get the old one's cost back.
   - Going to a normal uploader removes the Sinking Depot's power wires and gives their cable back. As with any refund, what doesn't fit in your inventory goes into a dismantle crate.
   - The new building gets the paint selected in your build gun, like any newly built one.
@@ -147,8 +147,15 @@ Satisfactory 1.2.5.1 (build 520140) it passed:
 - the Sinking Depot staying out of the build menu after saving and reloading with the setting on
 - loading a save made with 0.2.0, in the game on Windows and on a Linux dedicated server; on the Linux server every
   Sinking Depot in it was recognised as loaded from the save
-
-The new features have not been tested in multiplayer or on a dedicated server yet.
+- a hosted game and a Windows and a Linux dedicated server, each with a joined player who:
+  - replaced a Sinking Depot with a normal uploader and back with the build gun, with no swap without the key; on the
+    host or server the buffered items and belt carried over, the power wire was removed with its cable refunded, and
+    the cost and refund were exact
+  - saw the Sinking Depot leave the build menu when the host or server turned on "Normal Dimensional Depot Uploaders
+    sink overflow too", and come back when it was turned off, while the player's own copy of the setting changed
+    nothing; with the setting on, the normal uploader sank its overflow
+  - printed every coupon from a normal uploader's AWESOME Sink tab, counted once
+  - replaced a Sinking Depot with a normal uploader while the Sinking Depot was hidden from the build menu
 
 Version 0.3.3 fixes a crash, and too-early sinking, when AnyStorageDepot is installed (see
 [CHANGELOG.md](CHANGELOG.md)). On Satisfactory 1.2.5.1 it passed the automated in-game check with and without
