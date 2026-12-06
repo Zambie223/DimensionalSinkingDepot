@@ -652,27 +652,30 @@ namespace
 		// AFGBuildableHologram::ConfigureComponents (game 520140, from 0x180A78DF0) the dot product of the two connectors'
 		// forward vectors must be <= -0.9 (constant 0xbf666666), then the closest compatible free port wins. A real belt or
 		// snapped attachment always faces the port; a SetConnection between two unrelated ports may not (05i: "new input
-		// free" on all three swaps). So turn the storage container until its output faces A's input.
-		const FVector StorageAt = In->GetComponentLocation() + Out * 700.0f;
-		AFGBuildable* Storage = nullptr;
-		UFGFactoryConnectionComponent* StorageOut = nullptr;
-		float Facing = 1.0f;
-		for (const double StorageYaw : {Out.Rotation().Yaw, Out.Rotation().Yaw + 180.0})
+		// free" on all three swaps). So the storage container's output must face A's input. Its output points sideways
+		// relative to the container (05j: dot 0.03 at yaw 53, -0.03 at 233), so measure it on a probe instead of guessing
+		// turns: yaw and offset of the output relative to the actor, then spawn the container so that its output sits 2 m
+		// in front of A's input and points at it. (No distance limit in ConfigureComponents, and A has one input.)
+		const FVector InForward = FVector(In->GetForwardVector().X, In->GetForwardVector().Y, 0.0f).GetSafeNormal();
+		double StorageYaw = Out.Rotation().Yaw;
+		FVector OutputLocal = FVector::ZeroVector;
+		if (AFGBuildable* Probe = SpawnAt(World, StorageContainerPath, In->GetComponentLocation() + Out * 2000.0f, StorageYaw))
 		{
-			if (Storage)
+			if (const UFGFactoryConnectionComponent* ProbeOut = Connection(Probe, EFactoryConnectionDirection::FCD_OUTPUT))
 			{
-				Storage->Destroy();
+				StorageYaw += (-InForward).Rotation().Yaw - ProbeOut->GetForwardVector().Rotation().Yaw;
+				OutputLocal = Probe->GetActorQuat().UnrotateVector(ProbeOut->GetComponentLocation() - Probe->GetActorLocation());
 			}
-			Storage = SpawnAt(World, StorageContainerPath, StorageAt, StorageYaw);
-			StorageOut = Connection(Storage, EFactoryConnectionDirection::FCD_OUTPUT);
-			Facing = StorageOut ? FVector::DotProduct(StorageOut->GetForwardVector(), In->GetForwardVector()) : 1.0f;
-			UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] server: storage container at yaw %.0f: output faces A's input with dot %.2f (the upgrade needs <= -0.9)"),
-				StorageYaw, Facing);
-			if (Facing <= -0.9f)
-			{
-				break;
-			}
+			Probe->Destroy();
 		}
+		// Out (A's centre -> its input) is outward for sure; the input's own forward is only used for the facing.
+		const FVector OutputAt = In->GetComponentLocation() + Out * 200.0f;
+		AFGBuildable* Storage = SpawnAt(World, StorageContainerPath, OutputAt - FRotator(0.0f, StorageYaw, 0.0f).RotateVector(OutputLocal), StorageYaw);
+		UFGFactoryConnectionComponent* StorageOut = Connection(Storage, EFactoryConnectionDirection::FCD_OUTPUT);
+		const float Facing = StorageOut ? FVector::DotProduct(StorageOut->GetForwardVector(), In->GetForwardVector()) : 1.0f;
+		UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] server: storage container at yaw %.0f: output faces A's input with dot %.2f (the upgrade needs <= -0.9), %.1f m from it; A's input forward . outward %.2f"),
+			StorageYaw, Facing, StorageOut ? FVector::Dist(StorageOut->GetComponentLocation(), In->GetComponentLocation()) / 100.0f : -1.0f,
+			FVector::DotProduct(InForward, Out));
 		if (StorageOut)
 		{
 			StorageOut->SetConnection(In);
