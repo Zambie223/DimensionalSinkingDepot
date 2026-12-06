@@ -50,6 +50,7 @@
 #include "Resources/FGItemDescriptor.h"
 #include "TimerManager.h"
 #include "UnrealClient.h"
+#include "UObject/UnrealType.h"
 
 // Named namespace so a unity build merging this with the other dev files can't clash with their helpers.
 namespace SinkingDepot::NetSwapCheck
@@ -748,6 +749,65 @@ namespace
 		});
 	}
 
+	/**
+	 * Whether the game still waits for this client's initial net load: the controller is in AFGGameState's private
+	 * mPendingReplyNetLoadStatusMap (read by reflection) from the first load status update the server sends it
+	 * (OnInitialNetLoadStatusUpdate, FindOrAdd) until the client reports the load complete
+	 * (UFGGameStateRemoteCallObject::Server_InitialNetLoadComplete_Implementation removes it and logs "Net Load Initial
+	 * Complete"; game 520140). -1: the map wasn't found.
+	 */
+	int32 InitialLoadPending(UWorld* World, APlayerController* Controller)
+	{
+		static const FMapProperty* Property = FindFProperty<FMapProperty>(AFGGameState::StaticClass(), TEXT("mPendingReplyNetLoadStatusMap"));
+		const AFGGameState* State = World->GetGameState<AFGGameState>();
+		if (!Property || !State)
+		{
+			return -1;
+		}
+		const TMap<TObjectPtr<APlayerController>, bool>* Pending = Property->ContainerPtrToValuePtr<TMap<TObjectPtr<APlayerController>, bool>>(State);
+		return Pending->Contains(Controller) ? 1 : 0;
+	}
+
+	/**
+	 * Sets up once the client has finished its initial net load and at least 15 s after it joined. A fixed 15 s was not
+	 * enough on the Linux dedicated server (chain 06y): the client froze for 22 s while loading ("Took too long to receive
+	 * packets"), the setup ran during that freeze, 16 s before the server logged the client's initial load complete, and
+	 * the client never saw the items the setup put in its inventory (everything else arrived). Polls every 0.5 s. Load
+	 * never seen pending within 15 s (a quick join, done between polls): set up as before. Still pending after 10 min: FAIL.
+	 */
+	void ServerWaitForLoad(UWorld* World, const TWeakObjectPtr<APlayerController> Controller, const double Joined, const bool bSeenPending, const double DoneAt)
+	{
+		APlayerController* C = Controller.Get();
+		if (!C || !GS.Player.IsValid())
+		{
+			Check(TEXT("S0 a client joined"), false, TEXT("the client left before the setup"));
+			Finish(World);
+			return;
+		}
+		const double Now = World->GetTimeSeconds();
+		const int32 Pending = InitialLoadPending(World, C);
+		const bool bSeen = bSeenPending || Pending == 1;
+		double Done = DoneAt;
+		if (Pending != 1 && Done < 0.0 && (bSeen || Pending < 0 || Now - Joined >= 15.0))
+		{
+			Done = Now;
+			UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] server: %s's initial net load: %s, %.1f s after it joined"), *GetNameSafe(C),
+				Pending < 0 ? TEXT("map not found, not gated") : bSeen ? TEXT("complete") : TEXT("never seen pending (a quick join)"), Now - Joined);
+		}
+		if (Done >= 0.0 && Now - Joined >= 15.0 && Now - Done >= 5.0)
+		{
+			ServerSetup(World);
+			return;
+		}
+		if (Pending == 1 && Now - Joined >= 600.0)
+		{
+			Check(TEXT("S0 the client's initial net load completed"), false, FString::Printf(TEXT("%s still pending %.0f s after it joined"), *GetNameSafe(C), Now - Joined));
+			Finish(World);
+			return;
+		}
+		Then(World, 0.5f, [Controller, Joined, bSeen, Done](UWorld* W) { ServerWaitForLoad(W, Controller, Joined, bSeen, Done); });
+	}
+
 	void ServerWaitForClient(UWorld* World, const int32 Polls)
 	{
 		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
@@ -756,8 +816,9 @@ namespace
 			if (Controller && !Controller->IsLocalController() && Cast<AFGCharacterPlayer>(Controller->GetPawn()))
 			{
 				GS.Player = Cast<AFGCharacterPlayer>(Controller->GetPawn());
-				UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] server: %s joined; setting up in 15 s"), *GetNameSafe(GS.Player.Get()));
-				Then(World, 15.0f, ServerSetup); // let the new player land first
+				UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] server: %s joined; setting up once its initial net load is complete (5 s after) and at least 15 s from now"),
+					*GetNameSafe(GS.Player.Get()));
+				ServerWaitForLoad(World, Controller, World->GetTimeSeconds(), false, -1.0);
 				return;
 			}
 		}
@@ -1191,9 +1252,10 @@ namespace
 		const bool bReady = Player && Ours && Normal && Subsystem && bHasItems && bOurRecipe && bNormalRecipe;
 		const auto Parts = [&]()
 		{
-			return FString::Printf(TEXT("player %s at %s, Sinking Depot %s at %.0f m (%d in the world), normal uploader %s at %.0f m (%d), subsystem %d, holds a normal uploader's cost %d, recipes %d/%d"),
+			return FString::Printf(TEXT("player %s at %s, Sinking Depot %s at %.0f m (%d in the world), normal uploader %s at %.0f m (%d), subsystem %d, holds a normal uploader's cost %d (holding %s), recipes %d/%d"),
 				*GetNameSafe(Player), Player ? *Player->GetActorLocation().ToCompactString() : TEXT("-"), *GetNameSafe(Ours), OursDist, NumOurs,
-				*GetNameSafe(Normal), NormalDist, NumNormal, Subsystem != nullptr, bHasItems, bOurRecipe, bNormalRecipe);
+				*GetNameSafe(Normal), NormalDist, NumNormal, Subsystem != nullptr, bHasItems, *Describe(CountInventory(Player ? Player->GetInventory() : nullptr)),
+				bOurRecipe, bNormalRecipe);
 		};
 		if (!bReady)
 		{
