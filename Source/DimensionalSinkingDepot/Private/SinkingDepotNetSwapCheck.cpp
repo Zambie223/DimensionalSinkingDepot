@@ -34,6 +34,7 @@
 #include "FGCentralStorageSubsystem.h"
 #include "FGCharacterPlayer.h"
 #include "FGCircuitConnectionComponent.h"
+#include "FGConstructDisqualifier.h"
 #include "FGDismantleInterface.h"
 #include "FGFactoryConnectionComponent.h"
 #include "FGGameState.h"
@@ -630,8 +631,9 @@ namespace
 		ASinkingDepotSubsystem::SetBoolSetting(World, SinkingDepot::KeyVanillaUploadersSink, false, Message);
 		State->SetCheatNoCost(false);
 
-		// Layout: A (the Sinking Depot under test) 26 m ahead of the client, fed straight from a storage container on its
-		// input side, wired to a pole beside it. The client stands 11 m from A on the side away from the input, facing it.
+		// Layout: A (the Sinking Depot under test) 26 m ahead of the client, fed straight from a storage container 7 m out on
+		// its input side (behind A as the client sees it), wired to a pole beside it. The client stands 11 m from A on the
+		// side away from the input, facing it.
 		// N (the normal uploader for the coupon tab) 10 m to the client's side, well off the line of aim.
 		const float Yaw = Player->GetActorRotation().Yaw;
 		const FVector Forward = FRotator(0.0f, Yaw, 0.0f).Vector();
@@ -654,8 +656,12 @@ namespace
 		// snapped attachment always faces the port; a SetConnection between two unrelated ports may not (05i: "new input
 		// free" on all three swaps). So the storage container's output must face A's input. Its output points sideways
 		// relative to the container (05j: dot 0.03 at yaw 53, -0.03 at 233), so measure it on a probe instead of guessing
-		// turns: yaw and offset of the output relative to the actor, then spawn the container so that its output sits 2 m
+		// turns: yaw and offset of the output relative to the actor, then spawn the container so that its output sits 7 m
 		// in front of A's input and points at it. (No distance limit in ConfigureComponents, and A has one input.)
+		// Not closer: in 05k the output sat 2 m out (3.7 m measured), and the client's swap click, though it targeted A,
+		// never reached the server; with the container 7 m out (05i/05j) every swap went through. The container is on the
+		// input side, behind A as the client sees it (Stand is on the other side), so it can't block the aim (05k: the
+		// gun's hit was A every time); a clearance overlap with the swap hologram is the likely cause.
 		const FVector InForward = FVector(In->GetForwardVector().X, In->GetForwardVector().Y, 0.0f).GetSafeNormal();
 		double StorageYaw = Out.Rotation().Yaw;
 		FVector OutputLocal = FVector::ZeroVector;
@@ -669,13 +675,15 @@ namespace
 			Probe->Destroy();
 		}
 		// Out (A's centre -> its input) is outward for sure; the input's own forward is only used for the facing.
-		const FVector OutputAt = In->GetComponentLocation() + Out * 200.0f;
+		const FVector OutputAt = In->GetComponentLocation() + Out * 700.0f;
 		AFGBuildable* Storage = SpawnAt(World, StorageContainerPath, OutputAt - FRotator(0.0f, StorageYaw, 0.0f).RotateVector(OutputLocal), StorageYaw);
 		UFGFactoryConnectionComponent* StorageOut = Connection(Storage, EFactoryConnectionDirection::FCD_OUTPUT);
 		const float Facing = StorageOut ? FVector::DotProduct(StorageOut->GetForwardVector(), In->GetForwardVector()) : 1.0f;
-		UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] server: storage container at yaw %.0f: output faces A's input with dot %.2f (the upgrade needs <= -0.9), %.1f m from it; A's input forward . outward %.2f"),
-			StorageYaw, Facing, StorageOut ? FVector::Dist(StorageOut->GetComponentLocation(), In->GetComponentLocation()) / 100.0f : -1.0f,
-			FVector::DotProduct(InForward, Out));
+		const FVector OutputOffset = StorageOut ? StorageOut->GetComponentLocation() - In->GetComponentLocation() : FVector::ZeroVector;
+		const FVector StorageOffset = Storage ? Storage->GetActorLocation() - A->GetActorLocation() : FVector::ZeroVector;
+		UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] server: storage container at yaw %.0f: output faces A's input with dot %.2f (the upgrade needs <= -0.9), %.1f m out from it (%.1f m along A's outward, %.1f m up); container origin %.1f m from A's, %.1f m along outward (the client stands at about -11 m), %.1f m up; A's input forward . outward %.2f"),
+			StorageYaw, Facing, OutputOffset.Size2D() / 100.0f, FVector::DotProduct(OutputOffset, Out) / 100.0f, OutputOffset.Z / 100.0f,
+			StorageOffset.Size2D() / 100.0f, FVector::DotProduct(StorageOffset, Out) / 100.0f, StorageOffset.Z / 100.0f, FVector::DotProduct(InForward, Out));
 		if (StorageOut)
 		{
 			StorageOut->SetConnection(In);
@@ -793,10 +801,26 @@ namespace
 		AFGBuildGun* Gun = P ? P->GetBuildGun() : nullptr;
 		UFGBuildGunStateBuild* State = BuildState(World);
 		AFGHologram* Hologram = State ? State->GetHologram() : nullptr;
-		UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] client %s: gun equipped %d, state %s, hologram %s at %s, aiming at %s, upgrade target %s"),
+		// Why a click would do nothing: the hologram's own verdict and each disqualifier (class and the game's text, which
+		// may show as a string table key in these builds).
+		FString Disqualifiers = TEXT("-");
+		if (Hologram)
+		{
+			TArray<TSubclassOf<UFGConstructDisqualifier>> Found;
+			Hologram->GetConstructDisqualifiers(Found);
+			Disqualifiers = Found.Num() == 0 ? FString(TEXT("none")) : FString();
+			for (const TSubclassOf<UFGConstructDisqualifier>& Each : Found)
+			{
+				Disqualifiers += FString::Printf(TEXT("%s%s%s '%s'"), Disqualifiers.IsEmpty() ? TEXT("") : TEXT("; "), *GetNameSafe(Each.Get()),
+					UFGConstructDisqualifier::GetIsSoftDisqualifier(Each) ? TEXT(" (soft)") : TEXT(""), *UFGConstructDisqualifier::GetDisqualifyingText(Each).ToString());
+			}
+		}
+		const FHitResult Hit = Gun ? Gun->GetHitResult() : FHitResult();
+		UE_LOG(LogSinkingDepot, Log, TEXT("[netswap] client %s: gun equipped %d, state %s, hologram %s at %s, aiming at %s (hit at %s, %.1f m), upgrade target %s, can construct %d, disqualifiers: %s"),
 			*Step, P && P->IsBuildGunEquipped(), *GetNameSafe(Gun ? Gun->GetCurrentState() : nullptr), *GetNameSafe(Hologram),
-			Hologram ? *Hologram->GetActorLocation().ToCompactString() : TEXT("-"), Gun ? *GetNameSafe(Gun->GetHitResult().GetActor()) : TEXT("-"),
-			Hologram ? *GetNameSafe(Hologram->GetUpgradedActor()) : TEXT("-"));
+			Hologram ? *Hologram->GetActorLocation().ToCompactString() : TEXT("-"), *GetNameSafe(Hit.GetActor()), *Hit.ImpactPoint.ToCompactString(),
+			P ? FVector::Dist(P->GetActorLocation(), Hit.ImpactPoint) / 100.0f : -1.0f,
+			Hologram ? *GetNameSafe(Hologram->GetUpgradedActor()) : TEXT("-"), Hologram && Hologram->CanConstruct(), *Disqualifiers);
 	}
 
 	/** What one ClientSwap saw: at the click (hologram, its upgrade target, the spot's kind) and on the spot 4 s later. */
